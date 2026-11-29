@@ -679,7 +679,18 @@ function MonthlyChart({ months: actualMonths, projection = null, buckets = {}, e
       {hover != null && (() => {
         const m = months[hover];
         const proj = projectedFor(m);
-        const left = Math.min(width - 230, Math.max(0, pad.left + step * hover + step / 2 - 115));
+        // Beside the hovered month rather than over it, so its bars stay in
+        // view: to the right while there is room, otherwise to the left.
+        const colLeft = pad.left + step * hover;
+        const TIP_W = 230;
+        const fitsRight = colLeft + step + 8 + TIP_W <= width;
+        const fitsLeft = colLeft - 8 - TIP_W >= 0;
+        // A chart too narrow for either (a phone) drops it below the plot.
+        const beside = fitsRight || fitsLeft;
+        const left = fitsRight ? colLeft + step + 8
+          : fitsLeft ? colLeft - 8 - TIP_W
+          : Math.min(width - TIP_W, Math.max(0, colLeft + step / 2 - TIP_W / 2));
+        const top = beside ? 4 : H;
         const due = proj || m.future ? dueFor(m.key) : null;
         const dueParts = due && due.expected > 0 && (
           <div className={styles.tooltipParts} data-testid="overshot-due-parts">
@@ -689,7 +700,7 @@ function MonthlyChart({ months: actualMonths, projection = null, buckets = {}, e
           </div>
         );
         if (m.future) return (
-          <div className={styles.tooltip} style={{ left, top: 4 }} data-testid="overshot-next-month-tooltip">
+          <div className={styles.tooltip} style={{ left, top, zIndex: 2 }} data-testid="overshot-next-month-tooltip">
             <div className={styles.tooltipTitle}>{long(m.key)} (projected)</div>
             <div><i className={styles.legendProjected} style={{ borderColor: INCOME }} />Expected income <b>{money(due.expected)}</b></div>
             {dueParts}
@@ -703,7 +714,7 @@ function MonthlyChart({ months: actualMonths, projection = null, buckets = {}, e
           </div>
         );
         return (
-          <div className={styles.tooltip} style={{ left, top: 4 }}>
+          <div className={styles.tooltip} style={{ left, top, zIndex: 2 }} data-testid="overshot-month-tooltip">
             <div className={styles.tooltipTitle}>{long(m.key)}{m.partial ? ' (so far)' : ''}</div>
             <div><i style={{ background: INCOME }} />Income <b>{money(m.income)}</b></div>
             {buckets[m.key] && m.income > 0 && (
