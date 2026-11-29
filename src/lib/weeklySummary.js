@@ -7,8 +7,9 @@
 import { rangeWindows, spendByWindow, bandsFor, seriesFor } from './normalRange.js';
 import { findSuboptimalCharges, detectCardKey, CARD_LABELS } from './cardRewards.js';
 import { summarizeCardPromos, SEED_PROMOS } from './cardPromos.js';
-import { monthOutlook, topRows } from './monthOutlook.js';
-import { activeHidden } from './monthFilter.js';
+import { computeOvershot, monthsSpanned, monthKeyFor, incomeBuckets, expectedIncomeMonths } from './overshot.js';
+import { computeIncome, monthKeysEnding } from './income.js';
+import { projectedMonth, expectedIncomeSchedule } from './overIncomeAlert.js';
 
 function parseDate(v) {
   if (!v) return null;
@@ -474,47 +475,59 @@ export function monthlyTrends({ transactions, weekEnd }) {
 const MONTH_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 /**
- * The month's projected income and spending for the email's two stacked
- * charts — the same figures as a clicked month on Overshot (lib/monthOutlook).
+ * The month in progress as the Overshot chart's hover card shows it: income
+ * so far split into base salary, commission and other income, the income the
+ * month is expected to bring (what's in plus the paychecks still due on the
+ * pay schedule), and everything spent so far. Built from the same pieces as
+ * that card, so the email and the page state the same figures.
  *
- * It looks at the ledger as it stood at `asOf`. When `asOf` is the last day
- * of a month there is nothing left of it to project, so the month that
- * starts the next morning is projected instead.
+ * It reads the ledger as it stands at `today` — the moment the email is sent,
+ * not the end of the week the rest of the email covers — because the card on
+ * the page is always the month to date.
  *
  * @param commissions  the Commissions table, or null when it couldn't be read
- *                     (the projection then carries base salary only, and says so)
- * @param spendMonthPrefs  the Spending → This month filter and expected totals
- *                     (lib/monthFilter), so the email matches that tab
+ *                     (no commission still to come is then included, and it says so)
  * @returns null without a ledger, else
- *   { key, label, status, commissionsKnown, stillDue, net,
- *     income:   { actual, projected, rows: [{ name, actual, projected, other? }] },
- *     spending: { actual, projected, rows: [...] } }   rows cut to the largest few
+ *   { key, label, commissionsKnown, income, spending, net, over, gap,
+ *     parts: { base, commission, other, otherBy: [{ category, amount }] },
+ *     expected: null (no pay schedule) | { projected, stillDue, base, commission, over, gap, left } }
  */
-export function monthProjection({ transactions, incomeCategories = [], commissions = null, spendMonthPrefs = null, asOf = new Date() }) {
-  const cutoff = asOf.getTime();
-  const seen = (transactions || []).filter(t => { const d = parseDate(t.date); return d && d.getTime() <= cutoff; });
-  const next = new Date(asOf.getFullYear(), asOf.getMonth(), asOf.getDate() + 1, 12);
-  const today = next.getMonth() !== asOf.getMonth() ? next : asOf;
-  const key = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
-  const spendPrefs = { hidden: activeHidden(spendMonthPrefs, key), expected: spendMonthPrefs?.expected || {} };
-  const o = monthOutlook({ transactions: seen, incomeCategories, commissions: commissions || [], today, spendPrefs });
-  if (!o) return null;
-  const [y, m] = o.key.split('-').map(Number);
+export function monthSoFar({ transactions, incomeCategories = [], commissions = null, today = new Date() }) {
+  if (!transactions?.length) return null;
+  const keys = monthsSpanned(transactions, today).slice(-13);
+  const { months } = computeOvershot({ transactions, monthKeys: keys, today });
+  const month = months.find(m => m.partial);
+  if (!month) return null;
+  const { paychecks } = computeIncome({ transactions, incomeCategories, monthKeys: monthKeysEnding(monthKeyFor(today), 13), today });
+  const parts = incomeBuckets({ months: [month], paychecks })[month.key];
+  const sched = expectedIncomeSchedule({ transactions, incomeCategories, commissions: commissions || [], today });
+  const rows = sched ? expectedIncomeMonths({ schedule: sched.schedule, months: 6 }) : [];
+  const proj = rows.length ? projectedMonth({ month, expected: rows }) : null;
+  const due = rows.find(e => e.key === month.key) || null;
+  const [y, m] = month.key.split('-').map(Number);
   return {
-    key: o.key,
+    key: month.key,
     label: `${MONTH_LONG[m - 1]} ${y}`,
-    status: o.status,
     commissionsKnown: commissions != null,
-    stillDue: o.stillDue,
-    net: o.net,
-    // Payroll first, in its fixed order, so the stack reads the same every week.
-    income: { ...o.income, rows: [...o.income.rows.filter(r => r.payroll), ...topRows(o.income.rows.filter(r => !r.payroll), 4, 'Other income')] },
-    spending: { ...o.spending, rows: topRows(o.spending.rows, 6) },
-    hiddenSpending: o.spending.hidden,
+    income: month.income,
+    spending: month.spending,
+    net: month.net,
+    over: month.over,
+    gap: month.gap,
+    parts,
+    expected: proj ? {
+      projected: proj.projected,
+      stillDue: proj.stillDue,
+      base: due?.base || 0,
+      commission: due?.commission || 0,
+      over: proj.over,
+      gap: proj.gap,
+      left: Math.round((proj.projected - month.spending) * 100) / 100,
+    } : null,
   };
 }
 
-export function buildWeeklySummary({ transactions, start, end, asOf = end, accountNicknames = {}, accountGroups = {}, rangeExcludedCategories = [], cardMap = {}, cardPromos = null, promoTags = null, incomeCategories = [], commissions = null, spendMonthPrefs = null }) {
+export function buildWeeklySummary({ transactions, start, end, asOf = end, accountNicknames = {}, accountGroups = {}, rangeExcludedCategories = [], cardMap = {}, cardPromos = null, promoTags = null, incomeCategories = [], commissions = null, now = new Date() }) {
   const inRange = (transactions || []).filter(t => withinRange(t, start, end) && !isTransferLike(t));
   // Prior week of the same length for week-over-week comparison
   const spanMs = end.getTime() - start.getTime();
@@ -643,7 +656,7 @@ export function buildWeeklySummary({ transactions, start, end, asOf = end, accou
     aboveRange,
     suboptimalCards,
     cardPromos: promoSummary,
-    monthProjection: monthProjection({ transactions, incomeCategories, commissions, spendMonthPrefs, asOf }),
+    monthSoFar: monthSoFar({ transactions, incomeCategories, commissions, today: now }),
     fmt,
   };
 }

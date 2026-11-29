@@ -194,68 +194,48 @@ describe('month-to-date movers', () => {
   });
 });
 
-describe('month projection section', () => {
-  const projection = (over = {}) => ({
-    monthProjection: {
-      key: '2026-11', label: 'November 2026', status: 'current', commissionsKnown: true, stillDue: 3664,
-      net: { actual: -1451, projected: 651 },
-      income: { actual: 5064, projected: 8728, rows: [
-        { name: 'Base salary', actual: 2664, projected: 5328, payroll: true },
-        { name: 'Commission', actual: 0, projected: 1000, payroll: true },
-        { name: 'Rent received', actual: 2400, projected: 2400 },
-      ] },
-      spending: { actual: 6515, projected: 8077, rows: [
-        { name: 'Rent', actual: 5510, projected: 5510 },
-        { name: 'Groceries', actual: 420, projected: 800 },
-        { name: 'Everything else', actual: 585, projected: 1767, other: true },
-      ] },
+describe('month so far section', () => {
+  const soFar = (over = {}) => ({
+    monthSoFar: {
+      key: '2026-11', label: 'November 2026', commissionsKnown: true,
+      income: 5506, spending: 8095, net: -2589, over: true, gap: 2589,
+      parts: { base: 2664, commission: 0, other: 2842, otherBy: [{ category: 'Rent received', amount: 2400 }, { category: 'Income', amount: 442 }] },
+      expected: { projected: 10004, stillDue: 4498, base: 2664, commission: 1835, over: false, gap: 0, left: 1909 },
       ...over,
     },
   });
-  const charts = (patch) => {
-    const seen = {};
-    const summary = {
-      range: { start: '2026-11-09', end: '2026-11-15' }, topCategories: [], topMerchants: [], uncategorized: [],
-      monthlyTrends: null, monthCompare: null, weekCompare: null, aboveRange: [], suboptimalCards: null, cardPromos: null,
-      ...patch,
-    };
-    const html = renderWeeklyEmailHtml(summary, {
-      sections: [{ id: 'monthProjection', enabled: true }],
-      chart: (key, svg) => { seen[key] = svg; return `[${key}]`; },
-    });
-    return { html, seen };
-  };
+  const render = (patch) => renderWeeklyEmailHtml({
+    range: { start: '2026-11-09', end: '2026-11-15' }, topCategories: [], topMerchants: [], uncategorized: [],
+    monthlyTrends: null, monthCompare: null, weekCompare: null, aboveRange: [], suboptimalCards: null, cardPromos: null,
+    ...patch,
+  }, { sections: [{ id: 'monthProjection', enabled: true }] });
+  const text = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
-  it('draws one stacked chart for income and one for spending, with every category listed', () => {
-    const { html, seen } = charts(projection());
-    expect(Object.keys(seen)).toEqual(['incomeProjectionChart', 'spendProjectionChart']);
-    expect(html).toContain('November 2026 — Where the Month Is Heading');
-    for (const name of ['Base salary', 'Commission', 'Rent received', 'Rent', 'Groceries', 'Everything else']) expect(html).toContain(name);
-    expect(html).toContain('$8,728.00');
-    expect(html).toContain('$8,077.00');
-    expect(html).toContain('▲ $651.00 under income');
-    // Two bars in each chart: so far, and projected.
-    expect(seen.incomeProjectionChart).toContain('>So far<');
-    expect(seen.incomeProjectionChart).toContain('>Projected<');
+  it('lists the hover card’s lines, in its order, in whole dollars', () => {
+    const t = text(render(soFar()));
+    expect(t).toContain('November 2026 — So Far');
+    const lines = ['Income $5,506', 'Base salary $2,664', 'Other income $2,842', 'Rent received $2,400', 'Income $442',
+      'Expected income $10,004', '$4,498 in paychecks still due', 'Base salary $2,664', 'Commission $1,835', 'Spending $8,095', '$1,909 of expected income left'];
+    let at = 0;
+    for (const l of lines) { const i = t.indexOf(l, at); expect(i, l).toBeGreaterThan(-1); at = i + l.length; }
   });
 
-  it('keeps base salary blue and commission orange, and the fold-in row gray', () => {
-    const { seen } = charts(projection());
-    expect(seen.incomeProjectionChart).toContain('#2a78d6');
-    expect(seen.incomeProjectionChart).toContain('#eb6834');
-    expect(seen.spendProjectionChart).toContain('#94a3b8');
+  it('says over when spending has passed expected income', () => {
+    const t = text(render(soFar({ expected: { projected: 8000, stillDue: 0, base: 0, commission: 0, over: true, gap: 95, left: -95 } })));
+    expect(t).toContain('Over expected income by $95');
+    expect(t).not.toContain('in paychecks still due');
   });
 
-  it('says so when the commission tracker could not be read, or a side has nothing to go on', () => {
-    expect(charts(projection({ commissionsKnown: false })).html).toContain('commission tracker couldn’t be read');
-    const none = charts(projection({ income: { actual: 0, projected: null, rows: [] }, net: { actual: 0, projected: null } }));
-    expect(none.html).toContain('No pay schedule to project income from yet.');
-    expect(Object.keys(none.seen)).toEqual(['spendProjectionChart']);
-    expect(none.html).not.toContain('under income');
+  it('falls back to the month to date without a pay schedule, and says when the tracker was unreadable', () => {
+    const t = text(render(soFar({ expected: null, commissionsKnown: false })));
+    expect(t).toContain('Spending ahead by $2,589 so far');
+    expect(t).toContain('No pay schedule to project income from yet.');
+    expect(t).toContain('commission tracker couldn’t be read');
+    expect(t).not.toContain('Expected income');
   });
 
-  it('is left out when there is no projection', () => {
-    expect(charts({ monthProjection: null }).html).not.toContain('Where the Month Is Heading');
+  it('is left out when there is no ledger to read', () => {
+    expect(render({ monthSoFar: null })).not.toContain('So Far');
   });
 });
 
