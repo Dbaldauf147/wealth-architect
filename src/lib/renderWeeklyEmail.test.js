@@ -228,7 +228,7 @@ describe('month so far section', () => {
   it('stacks income so far solid and the paychecks still due dashed, ending at expected income', () => {
     const svg = render(soFar()).seen.monthSoFarChart;
     for (const c of ['#2a78d6', '#0e9aa7', '#eb6834']) expect(svg).toContain(`fill="${c}"`);
-    expect(svg.match(/stroke-dasharray="4 3"/g)).toHaveLength(2);
+    expect(svg.match(/stroke-dasharray="6 4"/g)).toHaveLength(2);
     for (const l of ['>Income<', '>Spending<', '>$10,004<', '>$8,095<', '>In so far $5,506<', '>Still due $4,498<', '>$1,909 left<']) expect(svg, l).toContain(l);
   });
 
@@ -245,7 +245,7 @@ describe('month so far section', () => {
     expect(text).toContain('No pay schedule to project income from yet.');
     expect(text).toContain('commission tracker couldn’t be read');
     expect(seen.monthSoFarChart).toContain('>$5,506<');
-    expect(seen.monthSoFarChart).not.toContain('stroke-dasharray="4 3"');
+    expect(seen.monthSoFarChart).not.toContain('stroke-dasharray="6 4"');
   });
 
   it('is left out when there is no ledger to read', () => {

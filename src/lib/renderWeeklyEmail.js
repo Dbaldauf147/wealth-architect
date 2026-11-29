@@ -225,7 +225,9 @@ const SERIES_OTHER = '#94a3b8';
 // The Overshot chart's colours, for the month block that mirrors its hover card.
 const MONTH_COLOURS = { base: '#2a78d6', commission: '#8dbcf2', other: '#0e9aa7', spending: '#eb6834', due: '#5b97de' };
 
-const SOFAR = { w: 560, h: 168, pad: { top: 30, right: 72, bottom: 26, left: 66 } };
+// Drawn 720 wide and shown across the email's full width (`show`), so its
+// type reads larger than the half-width charts above it.
+const SOFAR = { w: 720, h: 236, show: 904, pad: { top: 44, right: 96, bottom: 34, left: 92 } };
 
 // The month in progress as two horizontal bars on one dollar axis. Income is
 // stacked: what has arrived (base salary, commission, other income) solid, the
@@ -236,18 +238,21 @@ function renderMonthSoFarSvg(ms) {
   const { parts: p, expected: e } = ms;
   const whole = n => `$${Math.round(n).toLocaleString('en-US')}`;
   const incomeEnd = e ? Math.max(e.projected, ms.income) : ms.income;
-  const scale = niceScale(Math.max(incomeEnd, ms.spending, 1), 4);
+  // The longer bar runs the full width; ticks stop where the data does.
+  const max = Math.max(incomeEnd, ms.spending, 1);
+  const scale = niceScale(max, 5);
   const cW = w - pad.left - pad.right;
-  const x = v => pad.left + (v / scale.yMax) * cW;
-  const barH = 30;
+  const x = v => pad.left + (v / max) * cW;
+  const barH = 46;
   const top1 = pad.top;
-  const top2 = pad.top + barH + 22;
+  const top2 = pad.top + barH + 34;
   const base = h - pad.bottom;
   const font = `font-family="-apple-system,'Segoe UI',sans-serif"`;
+  const CH = 0.62; // a character's width, as a share of the font size (DejaVu Sans runs wide)
 
-  const grid = scale.ticks.map((t, i) => `
-    <line x1="${x(t).toFixed(1)}" x2="${x(t).toFixed(1)}" y1="${top1 - 4}" y2="${base}" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="${i === 0 ? '0' : '2 4'}" />
-    <text x="${x(t).toFixed(1)}" y="${base + 15}" text-anchor="middle" font-size="10" fill="#94a3b8" ${font}>${fmtAxisDollar(t, scale.step)}</text>`).join('');
+  const grid = scale.ticks.filter(t => t <= max).map((t, i) => `
+    <line x1="${x(t).toFixed(1)}" x2="${x(t).toFixed(1)}" y1="${top1 - 6}" y2="${base}" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="${i === 0 ? '0' : '2 4'}" />
+    <text x="${x(t).toFixed(1)}" y="${base + 20}" text-anchor="middle" font-size="13" fill="#64748b" ${font}>${fmtAxisDollar(t, scale.step)}</text>`).join('');
 
   // One bar: segments 2px apart, the last one rounded at the data end.
   const stack = (top, segs) => {
@@ -262,10 +267,10 @@ function renderMonthSoFarSvg(ms) {
       const last = i === live.length - 1;
       if (s2.due) {
         // Still to come: a tint of its colour inside a dashed outline.
-        return `<rect x="${(x0 + 0.75).toFixed(1)}" y="${top + 0.75}" width="${Math.max(0, wd - 1.5).toFixed(1)}" height="${barH - 1.5}" rx="${Math.min(4, wd / 2).toFixed(1)}" fill="${s2.color}" fill-opacity="0.16" stroke="${s2.color}" stroke-width="1.5" stroke-dasharray="4 3" />`;
+        return `<rect x="${(x0 + 1).toFixed(1)}" y="${top + 1}" width="${Math.max(0, wd - 2).toFixed(1)}" height="${barH - 2}" rx="${Math.min(5, wd / 2).toFixed(1)}" fill="${s2.color}" fill-opacity="0.16" stroke="${s2.color}" stroke-width="2" stroke-dasharray="6 4" />`;
       }
       if (last) {
-        const r = Math.min(4, wd, barH / 2);
+        const r = Math.min(5, wd, barH / 2);
         return `<path d="M${x0.toFixed(1)},${top} H${(x1 - r).toFixed(1)} Q${x1.toFixed(1)},${top} ${x1.toFixed(1)},${top + r} V${top + barH - r} Q${x1.toFixed(1)},${top + barH} ${(x1 - r).toFixed(1)},${top + barH} H${x0.toFixed(1)} Z" fill="${s2.color}" />`;
       }
       return `<rect x="${x0.toFixed(1)}" y="${top}" width="${wd.toFixed(1)}" height="${barH}" fill="${s2.color}" />`;
@@ -279,22 +284,22 @@ function renderMonthSoFarSvg(ms) {
   ]);
   const spending = stack(top2, [{ v: ms.spending, color: MONTH_COLOURS.spending }]);
 
-  const label = (xp, yp, text, { anchor = 'start', bold = false, fill = '#475569', size = 11 } = {}) =>
+  const label = (xp, yp, text, { anchor = 'start', bold = false, fill = '#334155', size = 14 } = {}) =>
     `<text x="${xp.toFixed(1)}" y="${yp}" text-anchor="${anchor}" font-size="${size}" ${bold ? 'font-weight="700" ' : ''}fill="${fill}" ${font}>${text}</text>`;
-  const rowLabels = label(pad.left - 8, top1 + barH / 2 + 4, 'Income', { anchor: 'end' })
-    + label(pad.left - 8, top2 + barH / 2 + 4, 'Spending', { anchor: 'end' });
-  const totals = label(x(incomeEnd) + 6, top1 + barH / 2 + 4, whole(incomeEnd), { bold: true, fill: '#111111' })
-    + label(x(ms.spending) + 6, top2 + barH / 2 + 4, whole(ms.spending), { bold: true, fill: '#111111' });
+  const rowLabels = label(pad.left - 12, top1 + barH / 2 + 5, 'Income', { anchor: 'end', size: 15 })
+    + label(pad.left - 12, top2 + barH / 2 + 5, 'Spending', { anchor: 'end', size: 15 });
+  const totals = label(x(incomeEnd) + 10, top1 + barH / 2 + 6, whole(incomeEnd), { bold: true, fill: '#111111', size: 17 })
+    + label(x(ms.spending) + 10, top2 + barH / 2 + 6, whole(ms.spending), { bold: true, fill: '#111111', size: 17 });
 
   // Captions over the income bar's two halves, when both fit side by side.
   let captions = '';
   if (e && e.stillDue > 0) {
     const inText = `In so far ${whole(ms.income)}`;
     const dueText = `Still due ${whole(e.stillDue)}`;
-    const est = t => t.length * 5.8;
-    const dueX = Math.max(x(ms.income) + 4, x(0) + est(inText) + 14);
+    const est = t => t.length * 14 * CH;
+    const dueX = Math.max(x(ms.income) + 6, x(0) + est(inText) + 18);
     if (dueX + est(dueText) <= w - 4) {
-      captions = label(x(0), top1 - 9, inText) + label(dueX, top1 - 9, dueText);
+      captions = label(x(0), top1 - 13, inText) + label(dueX, top1 - 13, dueText);
     }
   }
 
@@ -302,12 +307,12 @@ function renderMonthSoFarSvg(ms) {
   let mark = '';
   if (e) {
     const xe = x(e.projected);
-    mark = `<line x1="${xe.toFixed(1)}" x2="${xe.toFixed(1)}" y1="${top1 + barH + 3}" y2="${top2 + barH + 5}" stroke="#ffffff" stroke-width="4" />
-    <line x1="${xe.toFixed(1)}" x2="${xe.toFixed(1)}" y1="${top1 + barH + 3}" y2="${top2 + barH + 5}" stroke="#334155" stroke-width="1.5" stroke-dasharray="3 3" />`;
+    mark = `<line x1="${xe.toFixed(1)}" x2="${xe.toFixed(1)}" y1="${top1 + barH + 4}" y2="${top2 + barH + 6}" stroke="#ffffff" stroke-width="5" />
+    <line x1="${xe.toFixed(1)}" x2="${xe.toFixed(1)}" y1="${top1 + barH + 4}" y2="${top2 + barH + 6}" stroke="#334155" stroke-width="2" stroke-dasharray="4 4" />`;
     // In the gap between the bars, against the line it measures up to.
     const text = `${whole(e.left)} left`;
-    if (!e.over && xe - 6 - text.length * 5.8 >= pad.left) {
-      mark += label(xe - 6, top2 - 7, text, { anchor: 'end', fill: '#475569' });
+    if (!e.over && xe - 8 - text.length * 14 * CH >= pad.left) {
+      mark += label(xe - 8, top2 - 11, text, { anchor: 'end', bold: true });
     }
   }
 
@@ -570,7 +575,7 @@ export function renderWeeklyEmailHtml(summary, opts = {}) {
     const whole = n => money(Math.round(n)).replace(/\.00$/, '');
     const dot = color => `<span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${color};margin-right:6px;"></span>`;
     const dashed = color => `<span style="display:inline-block;width:7px;height:7px;border-radius:3px;border:1.5px dashed ${color};background:#eaf2fc;margin-right:6px;"></span>`;
-    const item = (swatch, label, value, sub = '') => `<span style="display:inline-block;margin:0 18px 6px 0;font-size:12px;color:#475569;white-space:nowrap;">${swatch}${escapeHtml(label)} <strong style="color:#111;font-variant-numeric:tabular-nums;">${whole(value)}</strong>${sub}</span>`;
+    const item = (swatch, label, value, sub = '') => `<span style="display:inline-block;margin:0 22px 8px 0;font-size:14px;color:#475569;white-space:nowrap;">${swatch}${escapeHtml(label)} <strong style="color:#111;font-variant-numeric:tabular-nums;">${whole(value)}</strong>${sub}</span>`;
     const { parts: p, expected: e } = ms;
     const shown = p.otherBy.slice(0, 4);
     const more = p.otherBy.slice(4);
@@ -600,8 +605,8 @@ export function renderWeeklyEmailHtml(summary, opts = {}) {
       <td style="padding:0 28px 20px;">
         <div style="border-top:1px solid #e2e8f0;padding-top:20px;">
           <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#64748b;margin-bottom:6px;">${escapeHtml(ms.label)} — So Far</div>
-          <div style="font-size:18px;font-weight:800;color:${over ? '#b91c1c' : '#111'};margin-bottom:12px;">${verdict}</div>
-          ${chart('monthSoFarChart', renderMonthSoFarSvg(ms), { w: SOFAR.w, h: SOFAR.h })}
+          <div style="font-size:22px;font-weight:800;color:${over ? '#b91c1c' : '#111'};margin-bottom:12px;">${verdict}</div>
+          ${chart('monthSoFarChart', renderMonthSoFarSvg(ms), { w: SOFAR.show, h: Math.round(SOFAR.h * SOFAR.show / SOFAR.w) })}
           <div style="margin-top:12px;line-height:1.4;">${legend}</div>${notes ? `
           <div style="font-size:11px;color:#94a3b8;margin-top:4px;">${notes}</div>` : ''}
         </div>

@@ -1,4 +1,5 @@
 import { readFileSync } from 'fs';
+import { join } from 'path';
 import nodemailer from 'nodemailer';
 import { Resvg } from '@resvg/resvg-js';
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
@@ -16,20 +17,28 @@ import {
 
 const DAY_MAP = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 
-// Font for chart text, bundled so resvg can render axis labels without relying
-// on (absent) system fonts in the serverless runtime. Loaded once per instance.
-// The new URL(..., import.meta.url) form lets Vercel's file tracer include it.
+// Font for chart text, bundled so resvg can render labels without relying on
+// (absent) system fonts in the serverless runtime. Loaded once per instance.
+// Without it every chart comes out with its bars and no words, so it is
+// looked for in both places a deployed function can find it — beside this
+// module, and under the project root, where vercel.json's includeFiles puts
+// it — and the response says whether it was found (chartText).
 let FONT_BUFFER = null;
 function getFontBuffer() {
-  if (!FONT_BUFFER) {
+  if (FONT_BUFFER) return FONT_BUFFER;
+  const places = [
+    () => new URL('./_assets/DejaVuSans.ttf', import.meta.url),
+    () => join(process.cwd(), 'api', '_assets', 'DejaVuSans.ttf'),
+  ];
+  for (const place of places) {
     try {
-      FONT_BUFFER = readFileSync(new URL('./_assets/DejaVuSans.ttf', import.meta.url));
+      FONT_BUFFER = readFileSync(place());
+      return FONT_BUFFER;
     } catch (err) {
       console.warn('Chart font load failed:', err.message);
-      FONT_BUFFER = null;
     }
   }
-  return FONT_BUFFER;
+  return null;
 }
 
 // Rasterize an SVG chart string to a PNG buffer at 2× the layout width for a
@@ -289,6 +298,7 @@ export default async function handler(req, res) {
       to,
       range: { start: start.toISOString(), end: end.toISOString() },
       transactionCount: summary.transactionCount,
+      chartText: !!getFontBuffer(),
     });
   } catch (err) {
     console.error('weekly-summary error:', err);
