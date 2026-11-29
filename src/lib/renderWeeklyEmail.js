@@ -227,7 +227,7 @@ const MONTH_COLOURS = { base: '#2a78d6', commission: '#8dbcf2', other: '#0e9aa7'
 
 // Drawn 720 wide and shown across the email's full width (`show`), so its
 // type reads larger than the half-width charts above it.
-const SOFAR = { w: 720, h: 236, show: 904, pad: { top: 44, right: 96, bottom: 34, left: 92 } };
+const SOFAR = { w: 720, h: 236, show: 904, pad: { top: 44, right: 112, bottom: 34, left: 92 } };
 
 // The month in progress as two horizontal bars on one dollar axis. Income is
 // stacked: what has arrived (base salary, commission, other income) solid, the

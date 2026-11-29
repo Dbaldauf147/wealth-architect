@@ -1,5 +1,3 @@
-import { readFileSync } from 'fs';
-import { join } from 'path';
 import nodemailer from 'nodemailer';
 import { Resvg } from '@resvg/resvg-js';
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
@@ -9,6 +7,7 @@ import { renderWeeklyEmailHtml } from '../src/lib/renderWeeklyEmail.js';
 import { upcomingCardPayments, findPayingAccount } from '../src/lib/paymentReminder.js';
 import { summarizeNextCardBill } from '../src/lib/nextCardBill.js';
 import { readTrackerCommissions } from './_lib/trackerCommissions.js';
+import { chartFontOptions, chartTextRenders } from './_lib/chartFont.js';
 import {
   applyRulesToTransactions,
   applySubcategoryRulesToTransactions,
@@ -17,39 +16,12 @@ import {
 
 const DAY_MAP = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 
-// Font for chart text, bundled so resvg can render labels without relying on
-// (absent) system fonts in the serverless runtime. Loaded once per instance.
-// Without it every chart comes out with its bars and no words, so it is
-// looked for in both places a deployed function can find it — beside this
-// module, and under the project root, where vercel.json's includeFiles puts
-// it — and the response says whether it was found (chartText).
-let FONT_BUFFER = null;
-function getFontBuffer() {
-  if (FONT_BUFFER) return FONT_BUFFER;
-  const places = [
-    () => new URL('./_assets/DejaVuSans.ttf', import.meta.url),
-    () => join(process.cwd(), 'api', '_assets', 'DejaVuSans.ttf'),
-  ];
-  for (const place of places) {
-    try {
-      FONT_BUFFER = readFileSync(place());
-      return FONT_BUFFER;
-    } catch (err) {
-      console.warn('Chart font load failed:', err.message);
-    }
-  }
-  return null;
-}
-
 // Rasterize an SVG chart string to a PNG buffer at 2× the layout width for a
-// crisp result on high-DPI displays.
+// crisp result on high-DPI displays. Lettered in the bundled font (_lib/chartFont).
 function svgToPng(svg, width) {
-  const font = getFontBuffer();
   const resvg = new Resvg(svg, {
     fitTo: { mode: 'width', value: Math.round((width || 560) * 2) },
-    font: font
-      ? { fontBuffers: [font], loadSystemFonts: false, defaultFontFamily: 'DejaVu Sans' }
-      : { loadSystemFonts: true },
+    font: chartFontOptions(),
   });
   return resvg.render().asPng();
 }
@@ -298,7 +270,8 @@ export default async function handler(req, res) {
       to,
       range: { start: start.toISOString(), end: end.toISOString() },
       transactionCount: summary.transactionCount,
-      chartText: !!getFontBuffer(),
+      // Whether the charts came out with their words (see _lib/chartFont).
+      chartText: chartTextRenders(),
     });
   } catch (err) {
     console.error('weekly-summary error:', err);
