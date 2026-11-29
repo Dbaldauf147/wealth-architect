@@ -1,6 +1,6 @@
 /* One month's income and spending, actual beside projected, by category —
-   the panel behind a clicked month on Overshot and the two projection charts
-   in the weekly email, so both show the same figures.
+   the panel behind a clicked month on Overshot. (The weekly email shows the
+   chart's hover card for the month instead: weeklySummary monthSoFar.)
 
    Actual is the month as Overshot and Cash Flow count it (computeOvershot):
    transfers, card payments and investing left out, refunds netted into their

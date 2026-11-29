@@ -96,7 +96,7 @@ describe('buildWeeklySummary window consistency', () => {
   });
 });
 
-describe('monthProjection', () => {
+describe('monthSoFar', () => {
   const t = (date, amount, category, description = category) => ({ date, amount, category, description, account: 'Checking' });
   const PAY = 'Summit Energy Se Des:payroll, ID:CERx5369 Ppd';
   const txns = [];
@@ -108,25 +108,33 @@ describe('monthProjection', () => {
     txns.push(t(`${m}/30/2026`, 2664, 'Paycheck', PAY));
   }
 
-  it('projects the month the week ended in, cut to the largest categories', async () => {
-    const { monthProjection } = await import('./weeklySummary.js');
-    const p = monthProjection({ transactions: txns, incomeCategories: ['Paycheck'], commissions: [], asOf: new Date(2026, 10, 15, 23, 59, 59, 999) });
-    expect(p).toMatchObject({ key: '2026-11', label: 'November 2026', status: 'current', commissionsKnown: true });
-    expect(p.income.rows.map(r => r.name)).toEqual(['Base salary', 'Rent received']);
-    expect(p.income.projected).toBe(5328 + 2400);
-    // Rent and the six largest of the eight small categories, then one fold-in row.
-    expect(p.spending.rows).toHaveLength(7);
-    expect(p.spending.rows[0]).toMatchObject({ name: 'Rent', actual: 5500, projected: 5500 });
-    expect(p.spending.rows[6]).toMatchObject({ name: 'Everything else', other: true });
-    // Nothing dated after the week's end is counted.
-    expect(p.spending.actual).toBe(5500);
+  it('states the month to date as the Overshot hover card does', async () => {
+    const { monthSoFar } = await import('./weeklySummary.js');
+    // The ledger as it stands on the 16th: nothing from later in November yet.
+    const ledger = txns.filter(x => !(x.date.startsWith('11/') && Number(x.date.split('/')[1]) > 16));
+    const p = monthSoFar({ transactions: ledger, incomeCategories: ['Paycheck'], commissions: [], today: new Date(2026, 10, 16, 9) });
+    expect(p).toMatchObject({ key: '2026-11', label: 'November 2026', commissionsKnown: true, income: 2664 + 2400, spending: 5500 });
+    expect(p.parts).toMatchObject({ base: 2664, commission: 0, other: 2400, otherBy: [{ category: 'Rent received', amount: 2400 }] });
+    // What's in plus the paycheck still due at month-end.
+    expect(p.expected).toMatchObject({ projected: 2664 + 2400 + 2664, stillDue: 2664, base: 2664, commission: 0, over: false, left: 2228 });
   });
 
-  it('moves on to the new month when the week ends on a month’s last day', async () => {
-    const { monthProjection } = await import('./weeklySummary.js');
-    const p = monthProjection({ transactions: txns.filter(x => !x.date.startsWith('11/')), incomeCategories: ['Paycheck'], commissions: null, asOf: new Date(2026, 9, 31, 23, 59, 59, 999) });
-    expect(p).toMatchObject({ key: '2026-11', status: 'current', commissionsKnown: false });
-    expect(p.income.actual).toBe(0);
-    expect(p.income.projected).toBe(5328 + 2400);
+  it('agrees with the over-income alert, which draws the same line on the chart', async () => {
+    const { monthSoFar } = await import('./weeklySummary.js');
+    const { currentMonthProjection } = await import('./overIncomeAlert.js');
+    const args = { transactions: txns, incomeCategories: ['Paycheck'], commissions: [], today: new Date(2026, 10, 24, 9) };
+    const p = monthSoFar(args);
+    const c = currentMonthProjection(args);
+    expect(p.expected).toMatchObject({ projected: c.projected, stillDue: c.stillDue, over: c.over, gap: c.gap });
+    expect(p.spending).toBe(c.spending);
+    expect(p.income).toBe(c.income);
+  });
+
+  it('counts everything to the moment it is sent, and says when the tracker was unreadable', async () => {
+    const { buildWeeklySummary } = await import('./weeklySummary.js');
+    const s = buildWeeklySummary({ transactions: txns, start: new Date(2026, 10, 9), end: new Date(2026, 10, 15, 23, 59, 59, 999), incomeCategories: ['Paycheck'], commissions: null, now: new Date(2026, 10, 28, 9) });
+    // Charges dated after the reported week are in the month's spending.
+    expect(s.monthSoFar.spending).toBeGreaterThan(5500);
+    expect(s.monthSoFar.commissionsKnown).toBe(false);
   });
 });
