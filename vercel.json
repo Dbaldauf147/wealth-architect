@@ -1,4 +1,9 @@
 {
+  "functions": {
+    "api/weekly-summary.js": {
+      "includeFiles": "api/_assets/**"
+    }
+  },
   "crons": [
     {
       "path": "/api/weekly-summary",
