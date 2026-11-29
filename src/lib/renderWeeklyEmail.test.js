@@ -204,38 +204,52 @@ describe('month so far section', () => {
       ...over,
     },
   });
-  const render = (patch) => renderWeeklyEmailHtml({
-    range: { start: '2026-11-09', end: '2026-11-15' }, topCategories: [], topMerchants: [], uncategorized: [],
-    monthlyTrends: null, monthCompare: null, weekCompare: null, aboveRange: [], suboptimalCards: null, cardPromos: null,
-    ...patch,
-  }, { sections: [{ id: 'monthProjection', enabled: true }] });
-  const text = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  const render = (patch) => {
+    const seen = {};
+    const html = renderWeeklyEmailHtml({
+      range: { start: '2026-11-09', end: '2026-11-15' }, topCategories: [], topMerchants: [], uncategorized: [],
+      monthlyTrends: null, monthCompare: null, weekCompare: null, aboveRange: [], suboptimalCards: null, cardPromos: null,
+      ...patch,
+    }, { sections: [{ id: 'monthProjection', enabled: true }], chart: (key, svg) => { seen[key] = svg; return `[${key}]`; } });
+    return { html, seen, text: html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ') };
+  };
 
-  it('lists the hover card’s lines, in its order, in whole dollars', () => {
-    const t = text(render(soFar()));
-    expect(t).toContain('November 2026 — So Far');
-    const lines = ['Income $5,506', 'Base salary $2,664', 'Other income $2,842', 'Rent received $2,400', 'Income $442',
-      'Expected income $10,004', '$4,498 in paychecks still due', 'Base salary $2,664', 'Commission $1,835', 'Spending $8,095', '$1,909 of expected income left'];
-    let at = 0;
-    for (const l of lines) { const i = t.indexOf(l, at); expect(i, l).toBeGreaterThan(-1); at = i + l.length; }
+  it('draws the month as one chart, with a legend that carries every amount', () => {
+    const { text, seen } = render(soFar());
+    expect(Object.keys(seen)).toEqual(['monthSoFarChart']);
+    expect(text).toContain('November 2026 — So Far');
+    expect(text).toContain('$1,909 of expected income left');
+    for (const l of ['Base salary $2,664', 'Other income $2,842', 'Rent received $2,400 · Income $442', 'Base salary still due $2,664', 'Commission still due $1,835', 'Spending $8,095']) expect(text, l).toContain(l);
+    // Nothing explanatory when the month is ordinary.
+    expect(text).not.toContain('The same figures');
+    expect(text).not.toContain('Transfers, card payments');
+  });
+
+  it('stacks income so far solid and the paychecks still due dashed, ending at expected income', () => {
+    const svg = render(soFar()).seen.monthSoFarChart;
+    for (const c of ['#2a78d6', '#0e9aa7', '#eb6834']) expect(svg).toContain(`fill="${c}"`);
+    expect(svg.match(/stroke-dasharray="4 3"/g)).toHaveLength(2);
+    for (const l of ['>Income<', '>Spending<', '>$10,004<', '>$8,095<', '>In so far $5,506<', '>Still due $4,498<', '>$1,909 left<']) expect(svg, l).toContain(l);
   });
 
   it('says over when spending has passed expected income', () => {
-    const t = text(render(soFar({ expected: { projected: 8000, stillDue: 0, base: 0, commission: 0, over: true, gap: 95, left: -95 } })));
-    expect(t).toContain('Over expected income by $95');
-    expect(t).not.toContain('in paychecks still due');
+    const { text, seen } = render(soFar({ expected: { projected: 8000, stillDue: 0, base: 0, commission: 0, over: true, gap: 95, left: -95 } }));
+    expect(text).toContain('Over expected income by $95');
+    expect(text).not.toContain('still due');
+    expect(seen.monthSoFarChart).not.toContain(' left<');
   });
 
   it('falls back to the month to date without a pay schedule, and says when the tracker was unreadable', () => {
-    const t = text(render(soFar({ expected: null, commissionsKnown: false })));
-    expect(t).toContain('Spending ahead by $2,589 so far');
-    expect(t).toContain('No pay schedule to project income from yet.');
-    expect(t).toContain('commission tracker couldn’t be read');
-    expect(t).not.toContain('Expected income');
+    const { text, seen } = render(soFar({ expected: null, commissionsKnown: false }));
+    expect(text).toContain('Spending ahead by $2,589 so far');
+    expect(text).toContain('No pay schedule to project income from yet.');
+    expect(text).toContain('commission tracker couldn’t be read');
+    expect(seen.monthSoFarChart).toContain('>$5,506<');
+    expect(seen.monthSoFarChart).not.toContain('stroke-dasharray="4 3"');
   });
 
   it('is left out when there is no ledger to read', () => {
-    expect(render({ monthSoFar: null })).not.toContain('So Far');
+    expect(render({ monthSoFar: null }).html).not.toContain('So Far');
   });
 });
 
