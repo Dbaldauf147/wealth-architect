@@ -75,6 +75,9 @@ export function periodWindowStart(period, asOf = new Date()) {
     const q = Math.floor(now.getMonth() / 3);
     return new Date(now.getFullYear(), q * 3, 1);
   }
+  // Half-years run Jan–Jun and Jul–Dec, the way card issuers split a
+  // semi-annual credit (Amex's Saks and hotel credits reset on Jul 1).
+  if (period === 'semiannual') return new Date(now.getFullYear(), now.getMonth() < 6 ? 0 : 6, 1);
   if (period === 'annual') return new Date(now.getFullYear(), 0, 1);
   return null;
 }
@@ -103,10 +106,16 @@ export function isPromoCompleted(p, asOf = new Date()) {
 }
 
 /** The cadences a benefit can renew on. Anything else is treated as one-time. */
-export const PROMO_PERIODS = ['weekly', 'monthly', 'quarterly', 'annual', 'one-time'];
+export const PROMO_PERIODS = ['weekly', 'monthly', 'quarterly', 'semiannual', 'annual', 'one-time'];
+
+/** How each cadence reads in a picker. Shared so the desktop table and the
+ *  phone tab can't label the same promo two different ways. */
+export const PROMO_PERIOD_LABELS = {
+  weekly: 'Weekly', monthly: 'Monthly', quarterly: 'Quarterly', semiannual: 'Semi-annually', annual: 'Annually', 'one-time': 'One-time',
+};
 
 export function isRecurringPeriod(period) {
-  return period === 'weekly' || period === 'monthly' || period === 'quarterly' || period === 'annual';
+  return period === 'weekly' || period === 'monthly' || period === 'quarterly' || period === 'semiannual' || period === 'annual';
 }
 
 /** Add one period to a date, clamping the day so a cycle anchored on the 31st
@@ -119,7 +128,7 @@ function addPeriod(date, period) {
     return d;
   }
   const day = d.getDate();
-  const months = period === 'monthly' ? 1 : period === 'quarterly' ? 3 : 12;
+  const months = period === 'monthly' ? 1 : period === 'quarterly' ? 3 : period === 'semiannual' ? 6 : 12;
   d.setDate(1);
   d.setMonth(d.getMonth() + months);
   const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();

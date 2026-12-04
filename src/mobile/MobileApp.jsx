@@ -7,6 +7,7 @@ import { InsightsTab } from './InsightsTab';
 import { SearchTab } from './SearchTab';
 import { SplitsTab } from './SplitsTab';
 import { RulesTab } from './RulesTab';
+import { PerksTab } from './PerksTab';
 import { MonthForSheet } from './MonthForSheet';
 import { loadEmailPrefs, sendWeeklyEmail } from '../lib/weeklyEmailClient';
 import { applyBadge, clearBadge, badgeBlocker, requestBadgePermission } from './appBadge';
@@ -18,6 +19,7 @@ const TABS = [
   { id: 'search', label: 'Search', icon: 'query_stats' },
   { id: 'splits', label: 'Splits', icon: 'call_split' },
   { id: 'insights', label: 'Month', icon: 'donut_small' },
+  { id: 'perks', label: 'Perks', icon: 'redeem' },
 ];
 
 // Rules is reachable from the header rather than the tab bar: it is a screen
@@ -212,7 +214,7 @@ export function MobileApp() {
       <header className={styles.header}>
         <div className={styles.brand}>
           <span className={styles.brandMark}>W</span>
-          {tab === 'rules' ? 'Rules' : tab === 'search' ? 'Search' : 'Categorize'}
+          {tab === 'rules' ? 'Rules' : tab === 'search' ? 'Search' : tab === 'perks' ? 'Card Perks' : 'Categorize'}
         </div>
         <div className={styles.headerSpacer} />
         <button
@@ -338,6 +340,7 @@ export function MobileApp() {
             {tab === 'search' && <SearchTab />}
             {tab === 'splits' && <SplitsTab />}
             {tab === 'insights' && <InsightsTab onGoReview={() => go('review')} />}
+            {tab === 'perks' && <PerksTab />}
             {tab === 'rules' && (
               <RulesTab
                 askSub={askSub}
