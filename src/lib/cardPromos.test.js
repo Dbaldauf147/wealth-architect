@@ -62,6 +62,12 @@ describe('periodWindowStart', () => {
     expect(periodWindowStart('annual', NOW)).toEqual(new Date(2026, 0, 1));
   });
 
+  it('starts semi-annual at January 1 or July 1', () => {
+    expect(periodWindowStart('semiannual', new Date(2026, 5, 30, 12))).toEqual(new Date(2026, 0, 1));
+    expect(periodWindowStart('semiannual', new Date(2026, 6, 1, 0))).toEqual(new Date(2026, 6, 1));
+    expect(periodWindowStart('semiannual', new Date(2026, 11, 31, 12))).toEqual(new Date(2026, 6, 1));
+  });
+
   it('starts weekly on the Monday of the current week', () => {
     // 2026-08-13 is a Thursday; a Sunday belongs to the week that began six days earlier.
     expect(periodWindowStart('weekly', new Date(2026, 7, 13, 12))).toEqual(new Date(2026, 7, 10));
@@ -305,6 +311,21 @@ describe('nextResetDate', () => {
 
   it('rolls a quarterly credit to the start of the next quarter', () => {
     expect(nextResetDate({ period: 'quarterly' }, NOW)).toEqual(new Date(2026, 9, 1));
+  });
+
+  it('rolls a semi-annual credit to the start of the next half-year', () => {
+    expect(nextResetDate({ period: 'semiannual' }, new Date(2026, 2, 10))).toEqual(new Date(2026, 6, 1));
+    expect(nextResetDate({ period: 'semiannual' }, new Date(2026, 8, 10))).toEqual(new Date(2027, 0, 1));
+  });
+
+  it('rolls a semi-annual anchor forward six months at a time', () => {
+    expect(nextResetDate({ period: 'semiannual', renewsOn: '2025-03-15' }, new Date(2026, 3, 1))).toEqual(new Date(2026, 8, 15));
+  });
+
+  it('reopens a semi-annual credit ticked in the first half once July comes', () => {
+    const p = { period: 'semiannual', completedAt: '2026-05-02' };
+    expect(isPromoCompleted(p, new Date(2026, 5, 29))).toBe(true);
+    expect(isPromoCompleted(p, new Date(2026, 6, 2))).toBe(false);
   });
 
   it('rolls an annual credit to next January 1', () => {

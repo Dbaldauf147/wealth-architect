@@ -9,7 +9,7 @@ import {
 import {
   SEED_PROMOS, isPromoCompleted, promoHasAutoMatch, promoIsTracked, autoUsedForPromo,
   matchingTransactions, periodWindowStart, nextResetDate, lastUsedFor,
-  PROMO_PERIODS, isRecurringPeriod,
+  PROMO_PERIODS, PROMO_PERIOD_LABELS as PERIOD_LABELS, isRecurringPeriod,
   markPromoDone, reopenPromo, syncCompletionLog, removeUsageEntry, promoUsageHistory,
 } from '../lib/cardPromos';
 import CardChoiceModal from '../components/CardChoiceModal';
@@ -1257,10 +1257,6 @@ function LabeledInput({ label, value, onChange, type = 'text' }) {
 const promoThStyle = { padding: '8px 10px', textAlign: 'left', fontSize: 10.5, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--color-text-tertiary)', borderBottom: '1px solid var(--border-ghost)', whiteSpace: 'nowrap' };
 const promoTdStyle = { padding: '10px', fontSize: 12.5, borderBottom: '1px solid var(--border-ghost)' };
 const srOnlyStyle = { position: 'absolute', width: 1, height: 1, padding: 0, margin: -1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0 };
-
-const PERIOD_LABELS = {
-  weekly: 'Weekly', monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Annually', 'one-time': 'One-time',
-};
 
 function badgeStyle(bg, color) {
   return {
