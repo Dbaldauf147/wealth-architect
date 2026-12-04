@@ -17,6 +17,8 @@ import {
   syncCompletionLog,
   removeUsageEntry,
   promoUsageHistory,
+  promoStatus,
+  setPromoStatus,
 } from './cardPromos.js';
 
 // A fixed "now" so cycle boundaries are assertable: Tue 2026-08-25.
@@ -457,5 +459,39 @@ describe('usage history', () => {
     expect(keptDone.usageLog).toHaveLength(1);
     expect(removeUsageEntry(p, p.completedLogId).completedAt).toBe('');
     expect(removeUsageEntry({ ...lounge, completedAt: '2026-11-01' }, 'legacy-pp').completedAt).toBe('');
+  });
+});
+
+describe('promo status', () => {
+  const asOf = new Date(2026, 11, 4, 12);
+  const base = { id: 'x', name: 'Lyft', value: 10, period: 'monthly' };
+
+  it('reads unused, spent and confirmed', () => {
+    expect(promoStatus(base, asOf)).toBe('unused');
+    expect(promoStatus({ ...base, completedAt: '2026-12-02', completedStatus: 'spent' }, asOf)).toBe('spent');
+    expect(promoStatus({ ...base, completedAt: '2026-12-02', completedStatus: 'confirmed' }, asOf)).toBe('confirmed');
+  });
+
+  it('treats an old tick with no status as confirmed, and last cycle as unused', () => {
+    expect(promoStatus({ ...base, completedAt: '2026-12-02' }, asOf)).toBe('confirmed');
+    expect(promoStatus({ ...base, completedAt: '2026-11-20', completedStatus: 'spent' }, asOf)).toBe('unused');
+  });
+
+  it('marking spent ticks it off once; confirming keeps the date and history entry', () => {
+    const spent = setPromoStatus(base, 'spent', { date: '2026-12-03', asOf });
+    expect(spent.completedAt).toBe('2026-12-03');
+    expect(spent.usageLog).toHaveLength(1);
+    const confirmed = setPromoStatus(spent, 'confirmed', { date: '2026-12-04', asOf });
+    expect(promoStatus(confirmed, asOf)).toBe('confirmed');
+    expect(confirmed.completedAt).toBe('2026-12-03');
+    expect(confirmed.usageLog).toHaveLength(1);
+  });
+
+  it('back to not used reopens it and drops its history entry', () => {
+    const spent = setPromoStatus(base, 'spent', { date: '2026-12-03', asOf });
+    const reopened = setPromoStatus(spent, 'unused', { asOf });
+    expect(promoStatus(reopened, asOf)).toBe('unused');
+    expect(reopened.completedAt).toBe('');
+    expect(reopened.usageLog).toHaveLength(0);
   });
 });
