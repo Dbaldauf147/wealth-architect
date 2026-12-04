@@ -1,8 +1,8 @@
 import { useMemo, useState, useCallback, useEffect } from 'react';
 import { useData, useDataActions } from '../contexts/DataContext';
 import {
-  PROMO_PERIODS, PROMO_PERIOD_LABELS, isPromoCompleted, effectiveUsedFor, nextResetDate,
-  markPromoDone, reopenPromo, syncCompletionLog,
+  PROMO_PERIODS, PROMO_PERIOD_LABELS, effectiveUsedFor, nextResetDate,
+  syncCompletionLog, promoStatus, setPromoStatus, PROMO_STATUSES, PROMO_STATUS_LABELS,
 } from '../lib/cardPromos';
 import { useKeyboardInset, sheetStyle } from './sheetKeyboard';
 import { fmtCompact, fmtDate } from './format';
@@ -29,6 +29,14 @@ function isoOf(d) {
 
 const SHORT_PERIOD = {
   weekly: 'Weekly', monthly: 'Monthly', quarterly: 'Quarterly', semiannual: 'Semi-annual', annual: 'Annual', 'one-time': 'One-time',
+};
+
+/* Red / yellow / green. Yellow text is darkened: the brand amber on a pale
+   amber pill is unreadable in sunlight. */
+const STATUS_STYLE = {
+  unused: { color: 'var(--color-error)', background: 'rgba(186, 26, 26, 0.10)', icon: 'radio_button_unchecked' },
+  spent: { color: '#8a5a00', background: 'rgba(232, 163, 23, 0.20)', icon: 'schedule' },
+  confirmed: { color: 'var(--color-success)', background: 'rgba(0, 150, 104, 0.12)', icon: 'check_circle' },
 };
 
 const FILTERS = [
@@ -60,25 +68,29 @@ export function PerksTab() {
     const now = new Date();
     return promos.map(p => {
       const value = Number(p.value) || 0;
-      const done = isPromoCompleted(p, now);
+      const status = promoStatus(p, now);
+      const done = status !== 'unused';
       const used = Math.min(effectiveUsedFor(p, transactions, now, promoTags), value || Infinity);
       const next = nextResetDate(p, now);
-      return { p, value, done, used, remaining: Math.max(0, value - used), next };
+      return { p, value, status, done, used, remaining: Math.max(0, value - used), next };
     });
   }, [promos, transactions, promoTags]);
 
   const totals = useMemo(() => {
-    let value = 0; let remaining = 0; let done = 0;
+    let value = 0; let remaining = 0; let done = 0; let confirmed = 0;
     for (const r of rows) {
       value += r.value;
       remaining += r.done ? 0 : r.remaining;
       if (r.done) done += 1;
+      if (r.status === 'confirmed') confirmed += 1;
     }
-    return { value, remaining, done, count: rows.length };
+    return { value, remaining, done, confirmed, count: rows.length };
   }, [rows]);
 
   const groups = useMemo(() => {
-    const shown = filter === 'open' ? rows.filter(r => !r.done) : rows;
+    // "To use" is everything still needing you: not used yet, or spent with
+    // the statement credit not confirmed.
+    const shown = filter === 'open' ? rows.filter(r => r.status !== 'confirmed') : rows;
     const byCard = new Map();
     for (const r of shown) {
       const card = (r.p.card || '').trim() || 'No card';
@@ -88,7 +100,8 @@ export function PerksTab() {
     for (const list of byCard.values()) {
       // Soonest reset first — that's the one you lose if you forget it.
       list.sort((a, b) => {
-        if (a.done !== b.done) return a.done ? 1 : -1;
+        const rank = { unused: 0, spent: 1, confirmed: 2 };
+        if (a.status !== b.status) return rank[a.status] - rank[b.status];
         const da = a.next ? a.next.getTime() : Infinity;
         const db = b.next ? b.next.getTime() : Infinity;
         if (da !== db) return da - db;
@@ -103,15 +116,11 @@ export function PerksTab() {
     [promos],
   );
 
-  const toggle = useCallback((p) => {
+  const changeStatus = useCallback((p, status) => {
+    if (promoStatus(p) === status) return;
     const before = promos;
-    if (isPromoCompleted(p)) {
-      update(p.id, reopenPromo);
-      setUndo({ label: `${p.name || 'Perk'} marked unused`, before });
-    } else {
-      update(p.id, x => markPromoDone(x, { date: todayISO(), note: '' }));
-      setUndo({ label: `${p.name || 'Perk'} used today`, before });
-    }
+    update(p.id, x => setPromoStatus(x, status, { date: todayISO() }));
+    setUndo({ label: `${p.name || 'Perk'}: ${PROMO_STATUS_LABELS[status]}`, before });
   }, [promos, update]);
 
   const startAdd = useCallback(() => {
@@ -168,7 +177,7 @@ export function PerksTab() {
         <div className={styles.stat}>
           <div className={styles.statLabel}>Used</div>
           <div className={styles.statValue}>{totals.done}<span style={{ fontSize: 15, color: 'var(--color-text-tertiary)' }}> / {totals.count}</span></div>
-          <div className={styles.statSub}>perks ticked off</div>
+          <div className={styles.statSub}>{totals.confirmed} confirmed · {totals.done - totals.confirmed} spent</div>
         </div>
       </div>
 
@@ -183,7 +192,7 @@ export function PerksTab() {
               onClick={() => setFilter(f.id)}
             >
               {f.label}
-              <span className={styles.segmentCount}>{f.id === 'open' ? totals.count - totals.done : totals.count}</span>
+              <span className={styles.segmentCount}>{f.id === 'open' ? totals.count - totals.confirmed : totals.count}</span>
             </button>
           ))}
         </div>
@@ -196,11 +205,11 @@ export function PerksTab() {
       {groups.length === 0 ? (
         <div className={styles.empty}>
           <span className={`material-symbols-outlined ${styles.emptyIcon}`}>{promos.length ? 'task_alt' : 'redeem'}</span>
-          <div className={styles.emptyTitle}>{promos.length ? 'Every perk is used' : 'No perks yet'}</div>
+          <div className={styles.emptyTitle}>{promos.length ? 'Every perk is confirmed' : 'No perks yet'}</div>
           <div className={styles.emptyText}>
             {promos.length
               ? 'Nothing left to claim this cycle. Switch to All to see them.'
-              : 'Add the credits your cards give back, and tick them off as you use them.'}
+              : 'Add the credits your cards give back, and mark them as you use them.'}
           </div>
         </div>
       ) : groups.map(([card, list]) => (
@@ -211,7 +220,7 @@ export function PerksTab() {
           </div>
           <div className={styles.list}>
             {list.map(r => (
-              <PerkRow key={r.p.id} row={r} onToggle={() => toggle(r.p)} onOpen={() => setEditing({ promo: r.p, isNew: false })} />
+              <PerkRow key={r.p.id} row={r} onStatus={st => changeStatus(r.p, st)} onOpen={() => setEditing({ promo: r.p, isNew: false })} />
             ))}
           </div>
         </section>
@@ -238,43 +247,57 @@ export function PerksTab() {
   );
 }
 
-function PerkRow({ row, onToggle, onOpen }) {
-  const { p, value, done, used, remaining, next } = row;
+function StatusSelect({ status, onChange, label }) {
+  const look = STATUS_STYLE[status];
+  return (
+    <span
+      style={{
+        position: 'relative', flex: 'none', display: 'inline-flex', alignItems: 'center', gap: 3,
+        height: 32, padding: '0 6px 0 8px', borderRadius: 'var(--radius-full)',
+        background: look.background, color: look.color, fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap',
+      }}
+    >
+      <span className="material-symbols-outlined" style={{ fontSize: 16, fontVariationSettings: status === 'confirmed' ? "'FILL' 1" : undefined }}>{look.icon}</span>
+      {PROMO_STATUS_LABELS[status]}
+      <span className="material-symbols-outlined" style={{ fontSize: 16 }}>expand_more</span>
+      {/* The real control, stretched invisibly over the pill: a native select
+          gets the iOS wheel picker for free. 16px so Safari doesn't zoom. */}
+      <select
+        value={status}
+        onChange={e => onChange(e.target.value)}
+        aria-label={label}
+        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0, fontSize: 16, cursor: 'pointer', appearance: 'none', border: 'none' }}
+      >
+        {PROMO_STATUSES.map(v => <option key={v} value={v}>{PROMO_STATUS_LABELS[v]}</option>)}
+      </select>
+    </span>
+  );
+}
+
+function PerkRow({ row, onStatus, onOpen }) {
+  const { p, value, status, done, used, remaining, next } = row;
+  const confirmed = status === 'confirmed';
   const meta = [SHORT_PERIOD[p.period] || 'One-time'];
-  if (done) meta.push(`used ${fmtDate(p.completedAt)}${p.completedNote ? ` · ${p.completedNote}` : ''}`);
+  if (done) meta.push(`${confirmed ? 'used' : 'spent'} ${fmtDate(p.completedAt)}${p.completedNote ? ` · ${p.completedNote}` : ''}`);
   else if (used > 0 && value > 0) meta.push(`${fmtCompact(used)} of ${fmtCompact(value)} used`);
   if (next) meta.push(`${p.period === 'one-time' ? 'due' : 'resets'} ${fmtDate(isoOf(next))}`);
 
   return (
-    <div className={styles.listRow} style={{ cursor: 'default', opacity: done ? 0.62 : 1 }}>
-      <button
-        onClick={onToggle}
-        aria-label={done ? `Mark ${p.name} unused` : `Mark ${p.name} used`}
-        aria-pressed={done}
-        style={{
-          flex: 'none', width: 44, height: 44, margin: '-6px 0 -6px -8px', border: 'none', background: 'none',
-          display: 'grid', placeItems: 'center', cursor: 'pointer', WebkitTapHighlightColor: 'transparent',
-          color: done ? 'var(--color-success)' : 'var(--color-text-muted)',
-        }}
-      >
-        <span className="material-symbols-outlined" style={{ fontSize: 28, fontVariationSettings: done ? "'FILL' 1" : undefined }}>
-          {done ? 'check_circle' : 'radio_button_unchecked'}
-        </span>
-      </button>
+    <div className={styles.listRow} style={{ cursor: 'default' }}>
       <button
         onClick={onOpen}
-        style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flex: 1, minWidth: 0, border: 'none', background: 'none', padding: 0, textAlign: 'left', fontFamily: 'inherit', cursor: 'pointer' }}
+        style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flex: 1, minWidth: 0, border: 'none', background: 'none', padding: 0, textAlign: 'left', fontFamily: 'inherit', cursor: 'pointer', opacity: confirmed ? 0.62 : 1 }}
         aria-label={`Edit ${p.name}`}
       >
         <span className={styles.listMain}>
-          <span className={styles.listDesc} style={done ? { textDecoration: 'line-through' } : undefined}>{p.name || 'Untitled perk'}</span>
+          <span className={styles.listDesc} style={confirmed ? { textDecoration: 'line-through' } : undefined}>{p.name || 'Untitled perk'}</span>
           <span className={styles.listMeta}>{meta.join(' · ')}</span>
         </span>
         <span className={styles.listAmount} style={{ color: done ? 'var(--color-text-tertiary)' : 'var(--color-text-primary)' }}>
           {value ? fmtCompact(done ? value : remaining) : '—'}
         </span>
-        <span className="material-symbols-outlined" style={{ fontSize: 18, color: 'var(--color-text-muted)' }}>chevron_right</span>
       </button>
+      <StatusSelect status={status} onChange={onStatus} label={`Status of ${p.name}`} />
     </div>
   );
 }
@@ -283,7 +306,11 @@ function PerkSheet({ promo, isNew, cards, onSave, onDelete, onClose }) {
   const [draft, setDraft] = useState(() => ({ ...promo, value: promo.value === '' ? '' : String(promo.value ?? '') }));
   const keyboardInset = useKeyboardInset();
   const set = (k, v) => setDraft(d => ({ ...d, [k]: v }));
-  const done = !!draft.completedAt;
+  // Only a date inside this cycle counts as used, same as the list.
+  const status = promoStatus(draft);
+  const setStatus = (next) => setDraft(d => (next === 'unused'
+    ? { ...d, completedAt: '', completedStatus: '' }
+    : { ...d, completedAt: promoStatus(d) === 'unused' ? todayISO() : d.completedAt, completedStatus: next }));
 
   return (
     <>
@@ -350,14 +377,14 @@ function PerkSheet({ promo, isNew, cards, onSave, onDelete, onClose }) {
             <div className={styles.fieldHint}>For a card-anniversary reset. It rolls forward by the frequency each time it passes.</div>
           </label>
           <div style={{ padding: 'var(--space-3)', borderRadius: 12, background: 'var(--color-surface-alt)', display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-            <label className={styles.rememberRow} style={{ padding: 0, margin: 0, background: 'none' }}>
-              <input type="checkbox" checked={done} onChange={e => set('completedAt', e.target.checked ? (draft.completedAt || todayISO()) : '')} />
-              <span>Used this cycle</span>
-            </label>
-            {done && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-3)' }}>
+              <span style={{ fontSize: 14, fontWeight: 600 }}>This cycle</span>
+              <StatusSelect status={status} onChange={setStatus} label="Status this cycle" />
+            </div>
+            {status !== 'unused' && (
               <>
                 <label>
-                  <div className={styles.fieldLabel}>Used on</div>
+                  <div className={styles.fieldLabel}>{status === 'spent' ? 'Spent on' : 'Used on'}</div>
                   <input className={styles.textField} type="date" value={draft.completedAt || ''} onChange={e => set('completedAt', e.target.value)} />
                 </label>
                 <label>

@@ -438,7 +438,33 @@ export function markPromoDone(promo, { date, note = '' }) {
  *  untick is "I didn't actually use it", so it shouldn't linger in history. */
 export function reopenPromo(promo) {
   const log = (promo.usageLog || []).filter(e => e.id !== promo.completedLogId);
-  return { ...promo, completedAt: '', completedNote: '', completedLogId: '', usageLog: log };
+  return { ...promo, completedAt: '', completedNote: '', completedLogId: '', completedStatus: '', usageLog: log };
+}
+
+/* ── Claim status ──
+   Using a credit is two steps: you spend on the card, then the statement
+   credit posts. `completedStatus` records which of those this cycle's
+   completion has reached. Both count as used for the totals — the money is
+   committed either way — but "spent" still wants a follow-up. A completion
+   with no status predates the field, and was ticked off as done, so it reads
+   as confirmed. */
+export const PROMO_STATUSES = ['unused', 'spent', 'confirmed'];
+
+export const PROMO_STATUS_LABELS = { unused: 'Not used', spent: 'Spent', confirmed: 'Confirmed' };
+
+export function promoStatus(promo, asOf = new Date()) {
+  if (!isPromoCompleted(promo, asOf)) return 'unused';
+  return promo.completedStatus === 'spent' ? 'spent' : 'confirmed';
+}
+
+/** Move a benefit to `status`. Going from unused to either used state ticks it
+ *  off (dated `date`, logged in its history); moving between spent and
+ *  confirmed keeps the original date and history entry. */
+export function setPromoStatus(promo, status, { date, asOf = new Date() } = {}) {
+  if (status === 'unused') return isPromoCompleted(promo, asOf) ? reopenPromo(promo) : { ...promo, completedStatus: '' };
+  const next = status === 'spent' ? 'spent' : 'confirmed';
+  const base = isPromoCompleted(promo, asOf) ? promo : markPromoDone(promo, { date, note: '' });
+  return { ...base, completedStatus: next };
 }
 
 /** After the Edit form changed completedAt/completedNote by hand, bring the
