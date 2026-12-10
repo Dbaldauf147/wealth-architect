@@ -9,6 +9,7 @@ import {
   payByMonth, payByMonthSheetRows, payByMonthPaycheckRows, dealHistory, dealHistorySheetRows, monthEndBase, addMonths, gapReasonSheetRows,
   CHART_RANGES, STATUSES,
 } from '../lib/commissionSchedule';
+import { monthForecast, monthKeyFrom } from '../lib/commissionForecast';
 import { downloadXlsx } from '../lib/xlsx';
 import styles from './IncomePage.module.css';
 import own from './CommissionsPage.module.css';
@@ -70,6 +71,74 @@ function useMeasuredWidth() {
     return () => ro.disconnect();
   }, []);
   return [ref, width];
+}
+
+/* One pay month's expected commission, deal by deal, with a total — the
+   same figures api/commission-forecast emails on the 1st. */
+const FORECAST_MONTHS = [
+  { offset: 0, label: 'This month' },
+  { offset: 1, label: 'Next month' },
+];
+
+function MonthForecastCard({ commissions, takeHome }) {
+  const [offset, setOffset] = useState(1);
+  const f = useMemo(() => {
+    const now = new Date();
+    return monthForecast(commissions, monthKeyFrom(now, offset), now);
+  }, [commissions, offset]);
+  const rate = takeHome ?? 0.6;
+  return (
+    <section className={styles.card} data-testid="commissions-month-forecast">
+      <div className={styles.cardHead}>
+        <div>
+          <h2 className={styles.cardTitle}>{offset ? 'Next month’s' : 'This month’s'} commission · {monthLabel(f.payMonth)}</h2>
+          <div className={styles.cardHint}>
+            {monthLabel(f.earnedMonth, { month: 'long' })}’s commission, paid in the {monthLabel(f.payMonth, { month: 'short' })} month-end paycheck ({dayShort(asDate(f.payDate))}).
+            Projected deals carry their last recorded month forward until the commission ends. Emailed on the 1st of each month.
+          </div>
+        </div>
+        <div className={styles.segment} role="group" aria-label="Which month">
+          {FORECAST_MONTHS.map(m => (
+            <button key={m.offset} type="button" className={`${styles.segmentBtn} ${offset === m.offset ? styles.segmentActive : ''}`} onClick={() => setOffset(m.offset)}>
+              {m.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className={styles.tableWrap}>
+        <table className={styles.table}>
+          <thead>
+            <tr>
+              <th>Deal</th>
+              <th>Source</th>
+              <th className={styles.num}>Commission (pre-tax)</th>
+              <th className={styles.num}>Est. take-home</th>
+            </tr>
+          </thead>
+          <tbody>
+            {f.deals.map((d, i) => (
+              <tr key={`${d.account}|${d.project}|${i}`}>
+                <td>{d.company}{d.scope && <span className={styles.muted}> · {d.scope}</span>}</td>
+                <td className={styles.muted}>{d.projected ? 'Projected' : 'Recorded'}</td>
+                <td className={styles.num}>{cents(d.amount)}</td>
+                <td className={styles.num}>{cents(d.amount * rate)}</td>
+              </tr>
+            ))}
+            {!f.deals.length && <tr><td colSpan={4} className={styles.muted}>The tracker expects no commission in this paycheck.</td></tr>}
+          </tbody>
+          {f.deals.length > 0 && (
+            <tfoot>
+              <tr data-testid="month-forecast-total">
+                <td colSpan={2}><b>Total</b> <span className={styles.muted}>· {f.deals.length} deal{f.deals.length === 1 ? '' : 's'}</span></td>
+                <td className={styles.num}><b>{cents(f.total)}</b></td>
+                <td className={styles.num}><b>{cents(f.total * rate)}</b></td>
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+    </section>
+  );
 }
 
 /* Mid-month paycheck = base salary; the history shows it holding steady. */
@@ -1123,6 +1192,7 @@ export function CommissionsPage() {
         </div>
       </div>
 
+      <MonthForecastCard commissions={commissions} takeHome={pay.takeHome} />
       <BaseSalaryCard base={pay.base} />
       {pay.schedule.length > 0 && <PayScheduleCard schedule={pay.schedule} takeHome={pay.takeHome} />}
       <CommissionChartCard commissions={commissions} takeHome={pay.takeHome} paychecks={pay.paychecks} base={pay.base} />

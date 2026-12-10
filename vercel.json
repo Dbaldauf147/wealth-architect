@@ -32,6 +32,10 @@
     {
       "path": "/api/portfolio-snapshot",
       "schedule": "0 22 * * 1-5"
+    },
+    {
+      "path": "/api/commission-forecast",
+      "schedule": "20 13 1 * *"
     }
   ],
   "headers": [
