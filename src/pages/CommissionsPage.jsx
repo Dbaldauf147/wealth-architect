@@ -141,52 +141,8 @@ function MonthForecastCard({ commissions, takeHome }) {
   );
 }
 
-/* Mid-month paycheck = base salary; the history shows it holding steady. */
-function BaseSalaryCard({ base }) {
-  return (
-    <section className={styles.card} data-testid="commissions-base-salary">
-      <div className={styles.cardHead}>
-        <div>
-          <h2 className={styles.cardTitle}>Base salary</h2>
-          <div className={styles.cardHint}>
-            The mid-month paycheck, which never carries commission. The month-end paycheck is the same base plus last month’s commission, after tax.
-          </div>
-        </div>
-      </div>
-      {!base ? (
-        <div className={styles.muted}>No mid-month payroll deposit found in your transactions yet.</div>
-      ) : (
-        <>
-          <div className={own.salaryRow}>
-            <div>
-              <div className={own.salaryValue}>{cents(base.amount)}</div>
-              <div className={own.salaryLabel}>per mid-month paycheck, take-home · usually the {base.day}th</div>
-            </div>
-            <div>
-              <div className={own.salaryValue}>{money(base.amount * 2)}</div>
-              <div className={own.salaryLabel}>a month in base (two paychecks)</div>
-            </div>
-            <div>
-              <div className={own.salaryValue}>{money(base.perYear)}</div>
-              <div className={own.salaryLabel}>a year in base, take-home</div>
-            </div>
-          </div>
-          {base.stale && <div className={own.hint}>No mid-month deposit since {dayY(base.last.date)}, so this may be out of date.</div>}
-          <div className={own.history} aria-label="Recent mid-month paychecks">
-            {base.history.slice(0, 8).map(h => (
-              <span key={h.date.getTime()} className={own.historyItem}>{h.date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: '2-digit' })}<b>{cents(h.amount)}</b></span>
-            ))}
-          </div>
-        </>
-      )}
-    </section>
-  );
-}
-
 /* Every payday ahead: mid-month (base) and month-end (base + commission). */
 function PayScheduleCard({ schedule, takeHome }) {
-  const [showAll, setShowAll] = useState(false);
-  const shown = showAll ? schedule : schedule.slice(0, 8);
   const rate = Math.round((takeHome ?? 0.6) * 100);
   return (
     <section className={styles.card} data-testid="commissions-pay-schedule">
@@ -213,7 +169,7 @@ function PayScheduleCard({ schedule, takeHome }) {
             </tr>
           </thead>
           <tbody>
-            {shown.map(p => (
+            {schedule.map(p => (
               <tr key={`${p.dateKey}-${p.kind}`}>
                 <td className={styles.nowrap}>{dayShort(p.date)}</td>
                 <td className={styles.nowrap}>
@@ -237,11 +193,6 @@ function PayScheduleCard({ schedule, takeHome }) {
           </tbody>
         </table>
       </div>
-      {schedule.length > 8 && (
-        <button type="button" className={styles.linkBtn} onClick={() => setShowAll(v => !v)}>
-          {showAll ? 'Show fewer' : `Show all ${schedule.length} paydays`}
-        </button>
-      )}
     </section>
   );
 }
@@ -874,11 +825,6 @@ function CommissionChartCard({ commissions, takeHome, paychecks, base }) {
   const wholePaycheck = eva || isPay;
   const points = eva ? evaPoints : isPay ? payPoints : statusPoints;
   const evaTotals = useMemo(() => expectedVsActualTotals(evaPoints), [evaPoints]);
-  const payTotals = useMemo(() => {
-    const b = payPoints.reduce((s, p) => s + p.base.actual + p.base.expected, 0);
-    const c = payPoints.reduce((s, p) => s + p.commission.actual + p.commission.expected, 0);
-    return { base: b, commission: c, total: b + c, share: b + c > 0 ? c / (b + c) : 0 };
-  }, [payPoints]);
   const sel = points.find(p => p.payMonth === selected) || null;
   const perPaycheck = payGrain === 'paycheck';
   const paySlots = useMemo(() => (perPaycheck
@@ -938,13 +884,8 @@ function CommissionChartCard({ commissions, takeHome, paychecks, base }) {
       <div className={styles.cardHead}>
         <div>
           <h2 className={styles.cardTitle}>{isPay ? 'Total pay: base + commission' : eva ? 'Expected vs actual commissions' : 'Expected commissions'}</h2>
-          <div className={styles.cardHint}>
-            {isPay ? (
-              <>
-                Take-home {perPaycheck ? 'for each paycheck, twice a month' : 'by month, both paychecks together'}: base salary with commission on top. Each {perPaycheck ? 'paycheck' : 'month'} shows what was expected (faded, left) beside what actually landed (solid, right); one still to come has only its expected bar.
-                {payTotals.total > 0 && <> Across what’s shown: {money(payTotals.total)} total, {money(payTotals.base)} base and {money(payTotals.commission)} commission ({pctOf(payTotals.share)} of pay).</>}
-              </>
-            ) : eva ? (
+          {!isPay && <div className={styles.cardHint}>
+            {eva ? (
               <>
                 Each month-end paycheck: the commission the tracker expected (take-home) beside what the paycheck actually carried above base salary.
                 {evaTotals.months > 0 && (
@@ -955,7 +896,7 @@ function CommissionChartCard({ commissions, takeHome, paychecks, base }) {
             ) : (
               <>Pre-tax, by the month-end paycheck each lands in. {money(total)} across what’s shown. Click a bar to see the deals behind it and export them.</>
             )}
-          </div>
+          </div>}
         </div>
         <button type="button" className={own.exportBtn} onClick={exportChart} disabled={!points.length} data-testid="export-chart">
           Export chart data
@@ -1193,7 +1134,6 @@ export function CommissionsPage() {
       </div>
 
       <MonthForecastCard commissions={commissions} takeHome={pay.takeHome} />
-      <BaseSalaryCard base={pay.base} />
       {pay.schedule.length > 0 && <PayScheduleCard schedule={pay.schedule} takeHome={pay.takeHome} />}
       <CommissionChartCard commissions={commissions} takeHome={pay.takeHome} paychecks={pay.paychecks} base={pay.base} />
 
