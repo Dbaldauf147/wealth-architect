@@ -340,3 +340,49 @@ th.figured .payCount { color: #00684a; }
   letter-spacing: 0;
 }
 th.figured .scope { color: #00684a; }
+
+/* Month picker on the monthly commission card. */
+.monthPicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-md, 8px);
+  background: var(--color-surface-alt);
+}
+
+.monthStep {
+  border: none;
+  background: transparent;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm, 6px);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.monthStep:hover:not(:disabled) {
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+}
+
+.monthStep:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.monthSelect {
+  border: none;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-xs);
+  padding: 6px 10px;
+  border-radius: var(--radius-sm, 6px);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  cursor: pointer;
+}

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCommissions } from '../hooks/useCommissions';
 import { useData, useDataActions } from '../contexts/DataContext';
-import { earnedByMonth, monthLabel, payMonthOf, ymKey, expectedPayouts, dealDisplay } from '../lib/commissions';
+import { earnedByMonth, monthLabel, ymKey, expectedPayouts, dealDisplay } from '../lib/commissions';
 import { computeIncome, commissionTakeHome, monthKeysEnding, monthKeyFor } from '../lib/income';
 import {
   baseSalary, paySchedule, commissionRows, chartPoints, rawSheetRows, chartSheetRows,
@@ -27,16 +27,6 @@ const VIEWS = [
   { id: 'active', label: 'Active' },
   { id: 'all', label: 'All' },
 ];
-
-function Stat({ value, label, sub }) {
-  return (
-    <div>
-      <div className={styles.heroStatValue}>{value}</div>
-      <div className={styles.heroStatLabel}>{label}</div>
-      {sub && <div className={styles.heroStatSub}>{sub}</div>}
-    </div>
-  );
-}
 
 const cents = n => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
 const dayShort = d => d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
@@ -74,35 +64,33 @@ function useMeasuredWidth() {
 }
 
 /* One pay month's expected commission, deal by deal, with a total — the
-   same figures api/commission-forecast emails on the 1st. */
-const FORECAST_MONTHS = [
-  { offset: 0, label: 'This month' },
-  { offset: 1, label: 'Next month' },
-];
+   same figures api/commission-forecast emails on the 1st. The picker runs
+   from this month's paycheck out a year, as far as expectedPayouts projects. */
+const FORECAST_AHEAD = 12;
 
 function MonthForecastCard({ commissions, takeHome }) {
   const [offset, setOffset] = useState(1);
-  const f = useMemo(() => {
+  const months = useMemo(() => {
     const now = new Date();
-    return monthForecast(commissions, monthKeyFrom(now, offset), now);
-  }, [commissions, offset]);
+    return Array.from({ length: FORECAST_AHEAD + 1 }, (_, i) => monthKeyFrom(now, i));
+  }, []);
+  const f = useMemo(() => monthForecast(commissions, months[offset], new Date()), [commissions, months, offset]);
   const rate = takeHome ?? 0.6;
+  const title = offset === 0 ? 'This month’s commission' : offset === 1 ? 'Next month’s commission' : 'Commission';
   return (
     <section className={styles.card} data-testid="commissions-month-forecast">
       <div className={styles.cardHead}>
         <div>
-          <h2 className={styles.cardTitle}>{offset ? 'Next month’s' : 'This month’s'} commission · {monthLabel(f.payMonth)}</h2>
-          <div className={styles.cardHint}>
-            {monthLabel(f.earnedMonth, { month: 'long' })}’s commission, paid in the {monthLabel(f.payMonth, { month: 'short' })} month-end paycheck ({dayShort(asDate(f.payDate))}).
-            Projected deals carry their last recorded month forward until the commission ends. Emailed on the 1st of each month.
-          </div>
+          <h2 className={styles.cardTitle}>{title} · {monthLabel(f.payMonth)}</h2>
         </div>
-        <div className={styles.segment} role="group" aria-label="Which month">
-          {FORECAST_MONTHS.map(m => (
-            <button key={m.offset} type="button" className={`${styles.segmentBtn} ${offset === m.offset ? styles.segmentActive : ''}`} onClick={() => setOffset(m.offset)}>
-              {m.label}
-            </button>
-          ))}
+        <div className={own.monthPicker} role="group" aria-label="Pay month">
+          <button type="button" className={own.monthStep} aria-label="Previous month" disabled={offset === 0} onClick={() => setOffset(o => Math.max(0, o - 1))}>‹</button>
+          <select className={own.monthSelect} aria-label="Pay month" value={offset} onChange={e => setOffset(Number(e.target.value))}>
+            {months.map((key, i) => (
+              <option key={key} value={i}>{monthLabel(key)}{i === 0 ? ' (this month)' : i === 1 ? ' (next month)' : ''}</option>
+            ))}
+          </select>
+          <button type="button" className={own.monthStep} aria-label="Next month" disabled={offset === FORECAST_AHEAD} onClick={() => setOffset(o => Math.min(FORECAST_AHEAD, o + 1))}>›</button>
         </div>
       </div>
       <div className={styles.tableWrap}>
@@ -1154,9 +1142,6 @@ export function CommissionsPage() {
     return out;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [byMonth]);
-  const total12 = last12.reduce((s, m) => s + m.amount, 0);
-  const ytd = Object.entries(byMonth).filter(([k]) => k.startsWith(`${today.getFullYear()}-`)).reduce((s, [, v]) => s + v, 0);
-  const latest = payouts.length ? payouts[payouts.length - 1] : null;
   const max = Math.max(1, ...last12.map(m => m.amount));
 
   const rows = useMemo(() => {
@@ -1171,27 +1156,6 @@ export function CommissionsPage() {
 
   return (
     <div className={styles.page}>
-      <div className={styles.hero} data-testid="commissions-hero">
-        <div className={styles.heroLabel}>Commissions</div>
-        <h1 className={styles.heroTitle}>
-          {money(total12)}
-          <span className={styles.heroTitleSub}> earned over the last 12 months, before tax</span>
-        </h1>
-        <div className={styles.heroStats}>
-          <Stat value={money(ytd)} label={`${today.getFullYear()} so far`} />
-          <Stat value={money(total12 / 12)} label="Average a month" />
-          {latest && (
-            <Stat
-              value={money(latest.amount)}
-              label={`Latest: ${monthLabel(latest.earnedMonth)}`}
-              sub={`paid in the ${monthLabel(payMonthOf(latest.earnedMonth), { month: 'short', year: 'numeric' })} month-end paycheck`}
-            />
-          )}
-          <Stat value={commissions.filter(c => c.active).length} label="Active" sub={`of ${commissions.length} in the tracker`} />
-          {pay.base && <Stat value={cents(pay.base.amount)} label="Base salary" sub={`mid-month paycheck, usually the ${pay.base.day}th`} />}
-        </div>
-      </div>
-
       <MonthForecastCard commissions={commissions} takeHome={pay.takeHome} />
       <BaseSalaryCard base={pay.base} />
       {pay.schedule.length > 0 && <PayScheduleCard schedule={pay.schedule} takeHome={pay.takeHome} />}
