@@ -113,6 +113,35 @@ describe('paycheckActual', () => {
   });
 });
 
+describe('monthForecast deal status: expected vs actual', () => {
+  it('a recorded deal is actual, expected from its previous recorded month', () => {
+    const f = monthForecast(commissions, '2026-12', today);
+    const prologis = f.deals.find(x => x.company === 'Prologis');
+    expect(prologis).toMatchObject({ status: 'actual', expected: 1014, actual: 1014, diff: 0 });
+  });
+
+  it('a deal new this month has an actual but nothing to have expected', () => {
+    const f = monthForecast(commissions, '2026-12', today);
+    expect(f.deals.find(x => x.company === 'Berkeley Partners')).toMatchObject({ status: 'actual', expected: null, actual: 1759.5, diff: null });
+  });
+
+  it('a projected deal is expected while payday is ahead', () => {
+    const f = monthForecast(commissions, '2027-01', today);
+    expect(f.deals.find(x => x.company === 'Prologis')).toMatchObject({ status: 'expected', expected: 1014, actual: null, diff: null });
+  });
+
+  it('a projected deal is missing once payday passes without a tracker figure', () => {
+    const f = monthForecast(commissions, '2027-01', d('2027-01-30'));   // payday Fri Jan 29
+    expect(f.deals.find(x => x.company === 'Prologis').status).toBe('missing');
+  });
+
+  it('shows the gap when the recorded amount differs from the month before', () => {
+    const changed = [{ ...commissions[0], months: { '2026-10': 1000, '2026-11': 1014 } }];
+    const f = monthForecast(changed, '2026-12', today);
+    expect(f.deals[0]).toMatchObject({ expected: 1000, actual: 1014, diff: 14 });
+  });
+});
+
 describe('statementGap', () => {
   const act = (expectedTakeHome, commission) => ({ status: 'actual', expectedTakeHome, actual: { commission }, diff: Math.round((commission - expectedTakeHome) * 100) / 100 });
 
