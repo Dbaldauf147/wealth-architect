@@ -71,6 +71,16 @@ const PAYCHECK_STATUS = {
   missing: { label: 'Missing', className: own.badgeMissing },
   ok: { label: '✓ OK', className: own.badgeOk },
 };
+// The Status column: Actual and Expected side by side in one pill. Green when
+// the actual met or beat what was expected (or there was nothing to expect, or
+// the month is checked OK on the tracker); red when it fell short, or payday
+// passed with no figure; grey while it's only expected.
+function dealGroupClass(d) {
+  if (d.status === 'ok') return own.valueGroupGreen;
+  if (d.status === 'missing') return own.valueGroupRed;
+  if (d.actual == null) return own.valueGroupGrey;
+  return d.expected == null || d.actual >= d.expected - 0.005 ? own.valueGroupGreen : own.valueGroupRed;
+}
 const DEAL_STATUS_HINT = {
   ok: 'Checked off: this month is marked OK on the Prospect Tracker',
   actual: 'Figured out: the tracker has this month’s amount',
@@ -191,7 +201,13 @@ function MonthForecastCard({ commissions, takeHome, paychecks, offset, setOffset
                     : d.company}
                   <PaymentPill payment={d.payment} />
                 </td>
-                <td><span className={`${own.badge} ${PAYCHECK_STATUS[d.status].className}`} title={DEAL_STATUS_HINT[d.status]}>{PAYCHECK_STATUS[d.status].label}</span></td>
+                <td>
+                  <span className={`${own.valueGroup} ${dealGroupClass(d)}`} title={DEAL_STATUS_HINT[d.status]} data-testid="deal-status-values">
+                    {d.status === 'ok' && <span className={own.valueItem}><b>✓ OK</b></span>}
+                    <span className={own.valueItem}><span className={own.valueLabel}>Actual</span><b>{d.actual != null ? cents(d.actual) : '—'}</b></span>
+                    <span className={own.valueItem}><span className={own.valueLabel}>Expected</span><b>{d.expected != null ? cents(d.expected) : '—'}</b></span>
+                  </span>
+                </td>
                 <td className={styles.num}>{d.expected != null ? cents(d.expected) : <span className={styles.muted} title="New this month: no earlier month to project from">—</span>}</td>
                 <td className={styles.num}>{d.actual != null ? cents(d.actual) : <span className={styles.muted}>—</span>}</td>
                 <td className={styles.num}>{d.diff != null ? <span style={{ color: diffColor(d.diff) }}>{signed(d.diff)}</span> : <span className={styles.muted}>—</span>}</td>
