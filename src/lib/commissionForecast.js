@@ -118,6 +118,25 @@ export function paycheckActual(f, paychecks, takeHome, today = new Date()) {
   return { status, expectedTakeHome, actual: null, diff: null };
 }
 
+/**
+ * Whether a landed month-end paycheck carried commission the tracker doesn't
+ * account for — the sign of a commission statement not entered yet. Only an
+ * overage counts (a shortfall is a deal paid late or not at all, not a
+ * missing statement), and only past a margin wide enough to absorb the usual
+ * swing in tax withholding: $100 or a quarter of what was expected.
+ * @param act       paycheckActual() output
+ * @param takeHome  share of pre-tax commission that reaches the paycheck
+ * @returns null, or { takeHome, preTax } — the unaccounted amount
+ */
+export function statementGap(act, takeHome) {
+  if (!act || act.status !== 'actual' || !(act.diff > 0)) return null;
+  if (act.diff <= Math.max(STATEMENT_GAP_MIN, act.expectedTakeHome * STATEMENT_GAP_SHARE)) return null;
+  const rate = takeHome > 0 ? takeHome : 0.6;
+  return { takeHome: act.diff, preTax: round2(act.diff / rate) };
+}
+export const STATEMENT_GAP_MIN = 100;
+export const STATEMENT_GAP_SHARE = 0.25;
+
 const money = n => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 

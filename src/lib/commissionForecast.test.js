@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { monthForecast, monthKeyFrom, paycheckActual, renderCommissionForecastEmail } from './commissionForecast.js';
+import { monthForecast, monthKeyFrom, paycheckActual, statementGap, renderCommissionForecastEmail } from './commissionForecast.js';
 
 const d = s => { const [y, m, day] = s.split('-').map(Number); return new Date(y, m - 1, day); };
 const today = d('2026-12-10');
@@ -139,5 +139,30 @@ describe('monthForecast deal status: expected vs actual', () => {
     const changed = [{ ...commissions[0], months: { '2026-10': 1000, '2026-11': 1014 } }];
     const f = monthForecast(changed, '2026-12', today);
     expect(f.deals[0]).toMatchObject({ expected: 1000, actual: 1014, diff: 14 });
+  });
+});
+
+describe('statementGap', () => {
+  const act = (expectedTakeHome, commission) => ({ status: 'actual', expectedTakeHome, actual: { commission }, diff: Math.round((commission - expectedTakeHome) * 100) / 100 });
+
+  it('flags a paycheck carrying far more than the tracker accounts for', () => {
+    // November 2026: tracker $294.74 take-home, paycheck carried $2,372.90.
+    expect(statementGap(act(294.74, 2372.9), 0.58)).toEqual({ takeHome: 2078.16, preTax: 3583.03 });
+  });
+
+  it('flags commission paid with nothing in the tracker', () => {
+    expect(statementGap(act(0, 450), 0.6)).toEqual({ takeHome: 450, preTax: 750 });
+  });
+
+  it('ignores the normal swing in withholding', () => {
+    expect(statementGap(act(608.4, 636.17), 0.6)).toBeNull();
+    expect(statementGap(act(2000, 2400), 0.6)).toBeNull();   // +$400, under 25%
+    expect(statementGap(act(0, 80), 0.6)).toBeNull();        // under $100
+  });
+
+  it('ignores a shortfall and anything not yet landed', () => {
+    expect(statementGap(act(2000, 500), 0.6)).toBeNull();
+    expect(statementGap({ status: 'expected', expectedTakeHome: 500, actual: null, diff: null }, 0.6)).toBeNull();
+    expect(statementGap({ status: 'missing', expectedTakeHome: 500, actual: null, diff: null }, 0.6)).toBeNull();
   });
 });

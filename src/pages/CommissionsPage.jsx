@@ -9,7 +9,7 @@ import {
   payByMonth, payByMonthSheetRows, payByMonthPaycheckRows, dealHistory, dealHistorySheetRows, monthEndBase, addMonths, gapReasonSheetRows,
   CHART_RANGES, STATUSES,
 } from '../lib/commissionSchedule';
-import { monthForecast, monthKeyFrom, paycheckActual } from '../lib/commissionForecast';
+import { monthForecast, monthKeyFrom, paycheckActual, statementGap } from '../lib/commissionForecast';
 import { downloadXlsx } from '../lib/xlsx';
 import styles from './IncomePage.module.css';
 import own from './CommissionsPage.module.css';
@@ -97,6 +97,7 @@ function MonthForecastCard({ commissions, takeHome, paychecks }) {
     compared: compared.length,
     diff: compared.reduce((t, d) => t + d.diff, 0),
   };
+  const gap = statementGap(act, takeHome);
   const payDay = dayShort(asDate(f.payDate));
   return (
     <section className={styles.card} data-testid="commissions-month-forecast">
@@ -108,7 +109,13 @@ function MonthForecastCard({ commissions, takeHome, paychecks }) {
               <span className={`${own.badge} ${badge.className}`}>{badge.label}</span>
               {act.status === 'actual' && <span>Month-end paycheck landed {dayShort(act.actual.date)}: {cents(act.actual.commission)} commission take-home, <span style={{ color: diffColor(act.diff) }}>{signed(act.diff)}</span> vs {cents(act.expectedTakeHome)} expected.</span>}
               {act.status === 'expected' && <span>Month-end paycheck due {payDay}: {cents(act.expectedTakeHome)} commission take-home expected.</span>}
+              {gap && <span className={`${own.badge} ${own.badgeMissing}`} data-testid="statement-missing">Statement missing</span>}
               {act.status === 'missing' && <span>Payday {payDay} has passed with no month-end deposit on record; {cents(act.expectedTakeHome)} take-home was expected.</span>}
+            </div>
+          )}
+          {gap && (
+            <div className={own.statementGap} data-testid="statement-gap">
+              About {cents(gap.preTax)} pre-tax ({cents(gap.takeHome)} take-home) was paid that the tracker doesn’t account for, so a commission statement for {monthLabel(f.earnedMonth, { month: 'long', year: 'numeric' })} is probably missing from it. Add those deals to the Prospect Tracker’s Commissions table.
             </div>
           )}
         </div>
@@ -174,6 +181,15 @@ function MonthForecastCard({ commissions, takeHome, paychecks }) {
                     ? <><b>{cents(act.actual.commission)}</b> <span style={{ color: diffColor(act.diff) }}>({signed(act.diff)})</span></>
                     : act.status === 'missing' ? <span className={own.statusMissing}>Missing</span> : <span className={own.statusExpected}>Expected</span>}
                 </td>
+              </tr>
+            )}
+            {gap && (
+              <tr data-testid="month-forecast-gap">
+                <td colSpan={2}><b>Not in tracker</b> <span className={styles.muted}>· paid but not recorded, at {Math.round((takeHome ?? 0.6) * 100)}% take-home</span></td>
+                <td className={styles.num}><span className={styles.muted}>—</span></td>
+                <td className={styles.num}><span className={own.statusMissing}>≈ {cents(gap.preTax)}</span></td>
+                <td className={styles.num}><span className={styles.muted}>—</span></td>
+                <td className={styles.num}><span className={own.statusMissing}>{cents(gap.takeHome)}</span></td>
               </tr>
             )}
           </tfoot>
