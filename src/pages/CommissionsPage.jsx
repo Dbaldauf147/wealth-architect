@@ -148,15 +148,10 @@ function MonthForecastCard({ commissions, takeHome, paychecks, offset, setOffset
           {badge && (
             <div className={own.paycheckStatus} data-testid="month-forecast-status" data-status={act.status}>
               <span className={`${own.badge} ${badge.className}`}>{badge.label}</span>
-              {act.status === 'actual' && <span>Month-end paycheck landed {dayShort(act.actual.date)}.</span>}
-              {act.status === 'expected' && <span>Month-end paycheck due {payDay}.</span>}
-              <span className={own.valueGroup} data-testid="month-forecast-values" title="Commission take-home in the month-end paycheck">
-                <span className={own.valueItem}><span className={own.valueLabel}>Actual</span><b>{act.actual ? cents(act.actual.commission) : '—'}</b></span>
-                <span className={own.valueItem}><span className={own.valueLabel}>Expected</span><b>{cents(act.expectedTakeHome)}</b></span>
-                {act.diff != null && <span className={own.valueItem}><span className={own.valueLabel}>Difference</span><b className={act.diff < -0.5 ? own.valueNeg : undefined}>{signed(act.diff)}</b></span>}
-              </span>
+              {act.status === 'actual' && <span>Month-end paycheck landed {dayShort(act.actual.date)}: {cents(act.actual.commission)} commission take-home, <span style={{ color: diffColor(act.diff) }}>{signed(act.diff)}</span> vs {cents(act.expectedTakeHome)} expected.</span>}
+              {act.status === 'expected' && <span>Month-end paycheck due {payDay}: {cents(act.expectedTakeHome)} commission take-home expected.</span>}
               {gap && <span className={`${own.badge} ${own.badgeMissing}`} data-testid="statement-missing">Statement missing</span>}
-              {act.status === 'missing' && <span>Payday {payDay} has passed with no month-end deposit on record.</span>}
+              {act.status === 'missing' && <span>Payday {payDay} has passed with no month-end deposit on record; {cents(act.expectedTakeHome)} take-home was expected.</span>}
             </div>
           )}
           {gap && (
