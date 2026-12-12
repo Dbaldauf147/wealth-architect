@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useCommissions } from '../hooks/useCommissions';
 import { useData, useDataActions } from '../contexts/DataContext';
 import { monthLabel, dealDisplay } from '../lib/commissions';
@@ -119,8 +119,7 @@ function ScopeHover({ company, scope }) {
   );
 }
 
-function MonthForecastCard({ commissions, takeHome, paychecks }) {
-  const [offset, setOffset] = useState(1);
+function MonthForecastCard({ commissions, takeHome, paychecks, offset, setOffset }) {
   const months = useMemo(() => {
     const now = new Date();
     return Array.from({ length: FORECAST_BACK + FORECAST_AHEAD + 1 }, (_, i) => ({ key: monthKeyFrom(now, i - FORECAST_BACK), offset: i - FORECAST_BACK }));
@@ -845,14 +844,18 @@ function PaycheckDealsModal({ slot, point, rows, takeHome, paychecks, base, onCl
 const signed = n => `${n > 0 ? '+' : n < 0 ? '−' : ''}${cents(Math.abs(n))}`;
 const diffColor = n => (n < -0.5 ? '#b91c1c' : n > 0.5 ? '#16a34a' : 'var(--color-text-secondary)');
 
-function CommissionChartCard({ commissions, takeHome, paychecks, base }) {
+function CommissionChartCard({ commissions, takeHome, paychecks, base, focusMonth = null, onPickMonth }) {
   const [chartView, setChartView] = useState('pay');
   const [popup, setPopup] = useState(null);
   const [payGrain, setPayGrain] = useState('paycheck');
   const [range, setRange] = useState('around');
   const [account, setAccount] = useState('');
   const [statuses, setStatuses] = useState(() => new Set(STATUSES.map(s => s.id)));
-  const [selected, setSelected] = useState(null);
+  // The month picked on the card above is the chart's selection too, and
+  // picking a month here moves that card to it.
+  const [selected, setSelected] = useState(focusMonth);
+  useEffect(() => { setSelected(focusMonth); }, [focusMonth]);
+  const pick = month => { setSelected(month); if (month && onPickMonth) onPickMonth(month); };
 
   const rows = useMemo(() => commissionRows(commissions, new Date()), [commissions]);
   const accounts = useMemo(() => [...new Set(rows.map(r => r.account).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [rows]);
@@ -926,7 +929,7 @@ function CommissionChartCard({ commissions, takeHome, paychecks, base }) {
     ...(eva ? [{ name: 'Expected vs actual', rows: expectedVsActualSheetRows([sel]), cols: [12, 10, 12, 16, 16, 16, 14, 22, 12, 8] }] : []),
     { name: wholePaycheck ? 'Deals' : monthLabel(sel.payMonth, { month: 'short', year: 'numeric' }), rows: rawSheetRows([sel], takeHome), cols: [12, 10, 12, 28, 28, 20, 20, 14] },
   ], `commissions-${sel.payMonth}${isPay ? '-total-pay' : eva ? '-paycheck-expected-vs-actual' : '-paycheck'}`);
-  const switchView = id => { setChartView(id); setSelected(null); setPopup(null); };
+  const switchView = id => { setChartView(id); setSelected(focusMonth); setPopup(null); };
 
   return (
     <section className={styles.card} data-testid="commissions-chart-card">
@@ -962,7 +965,7 @@ function CommissionChartCard({ commissions, takeHome, paychecks, base }) {
         </div>
         <div className={styles.segment} role="group" aria-label="Range">
           {CHART_RANGES.map(r => (
-            <button key={r.id} type="button" className={`${styles.segmentBtn} ${range === r.id ? styles.segmentActive : ''}`} onClick={() => { setRange(r.id); setSelected(null); }}>
+            <button key={r.id} type="button" className={`${styles.segmentBtn} ${range === r.id ? styles.segmentActive : ''}`} onClick={() => { setRange(r.id); setSelected(focusMonth); }}>
               {r.label}
             </button>
           ))}
@@ -989,7 +992,7 @@ function CommissionChartCard({ commissions, takeHome, paychecks, base }) {
             <span className={own.hint} style={{ marginTop: 0 }}>All accounts: a paycheck can’t be split by account.</span>
           </>
         ) : (
-        <select className={own.select} value={account} onChange={e => { setAccount(e.target.value); setSelected(null); }} aria-label="Account" data-testid="account-filter">
+        <select className={own.select} value={account} onChange={e => { setAccount(e.target.value); setSelected(focusMonth); }} aria-label="Account" data-testid="account-filter">
           <option value="">All accounts</option>
           {accounts.map(a => <option key={a} value={a}>{a}</option>)}
         </select>
@@ -1009,11 +1012,11 @@ function CommissionChartCard({ commissions, takeHome, paychecks, base }) {
       {!points.length ? (
         <div className={styles.muted}>Nothing matches these filters.</div>
       ) : isPay ? (
-        <TotalPayChart slots={paySlots} selected={selected} onSelect={(month, slot) => { setSelected(month); setPopup(slot); }} perPaycheck={perPaycheck} />
+        <TotalPayChart slots={paySlots} selected={selected} onSelect={(month, slot) => { pick(month); setPopup(slot); }} perPaycheck={perPaycheck} />
       ) : eva ? (
-        <ExpectedVsActualChart points={points} selected={selected} onSelect={setSelected} />
+        <ExpectedVsActualChart points={points} selected={selected} onSelect={pick} />
       ) : (
-        <CommissionChart points={points} selected={selected} onSelect={setSelected} />
+        <CommissionChart points={points} selected={selected} onSelect={pick} />
       )}
 
       {sel && !isPay ? (
@@ -1117,6 +1120,16 @@ function CommissionChartCard({ commissions, takeHome, paychecks, base }) {
 export function CommissionsPage() {
   const { loading, error, commissions, payouts } = useCommissions();
   const { transactions, incomeCategories } = useData();
+  // The pay month shown on the monthly card, as months from this one; the
+  // chart below selects the same month.
+  const [forecastOffset, setForecastOffset] = useState(1);
+  const focusMonth = monthKeyFrom(new Date(), forecastOffset);
+  const pickMonth = useCallback(key => {
+    const now = new Date();
+    const [y, m] = key.split('-').map(Number);
+    const off = (y - now.getFullYear()) * 12 + (m - 1 - now.getMonth());
+    if (off >= -FORECAST_BACK && off <= FORECAST_AHEAD) setForecastOffset(off);
+  }, []);
   // Paychecks split into base + commission exactly as the Income page does.
   const pay = useMemo(() => {
     if (!transactions?.length) return { base: null, takeHome: null, paychecks: [] };
@@ -1133,8 +1146,8 @@ export function CommissionsPage() {
 
   return (
     <div className={styles.page}>
-      <MonthForecastCard commissions={commissions} takeHome={pay.takeHome} paychecks={pay.paychecks} />
-      <CommissionChartCard commissions={commissions} takeHome={pay.takeHome} paychecks={pay.paychecks} base={pay.base} />
+      <MonthForecastCard commissions={commissions} takeHome={pay.takeHome} paychecks={pay.paychecks} offset={forecastOffset} setOffset={setForecastOffset} />
+      <CommissionChartCard commissions={commissions} takeHome={pay.takeHome} paychecks={pay.paychecks} base={pay.base} focusMonth={focusMonth} onPickMonth={pickMonth} />
 
     </div>
   );
