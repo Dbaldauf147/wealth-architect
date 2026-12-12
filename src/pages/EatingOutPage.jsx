@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useData, useDataActions } from '../contexts/DataContext';
 import { txnKey } from '../lib/statementWindows';
-import { merchantKey, eatingOutRows } from '../lib/placeMatch';
+import { merchantKey, eatingOutRows, adoptRemoteVisits } from '../lib/placeMatch';
 import styles from './EatingOutPage.module.css';
 
 /* Eating out, matched to the places in Prep Day.
@@ -30,7 +30,7 @@ const VIEWS = [
 ];
 
 export function EatingOutPage() {
-  const { transactions, placeLinks, placeRules, privacyMode, loading } = useData();
+  const { transactions, placeLinks, placeRules, privacyMode, loading, configHydrated } = useData();
   const { updatePlaceLinks, updatePlaceRules } = useDataActions();
 
   const [places, setPlaces] = useState(null);     // null = not loaded yet
@@ -59,6 +59,20 @@ export function EatingOutPage() {
   }, []);
   useEffect(() => { if (!privacyMode) loadPlaces(); }, [loadPlaces, privacyMode]);
 
+  // Matches Prep Day has that this device lost track of (made elsewhere, or a
+  // config write that never landed) are read back in, so a matched charge
+  // isn't offered for matching again. See adoptRemoteVisits.
+  const [adopted, setAdopted] = useState(0);
+  useEffect(() => {
+    if (privacyMode || loading || !configHydrated || !places?.length || !transactions?.length) return;
+    const { links, rules } = adoptRemoteVisits(transactions, { placeLinks, placeRules, visits: remoteVisits, places, keyOf: txnKey });
+    const n = Object.keys(links).length;
+    if (!n) return;
+    updatePlaceLinks(links);
+    if (Object.keys(rules).length) updatePlaceRules(rules);
+    setAdopted(prev => prev + n);
+  }, [transactions, placeLinks, placeRules, remoteVisits, places, privacyMode, loading, configHydrated, updatePlaceLinks, updatePlaceRules]);
+
   const placeById = useMemo(() => new Map((places || []).map(p => [p.id, p])), [places]);
   const placeByName = useMemo(() => new Map((places || []).map(p => [p.name.toLowerCase(), p])), [places]);
 
@@ -75,7 +89,7 @@ export function EatingOutPage() {
   // Matched here but missing in Prep Day — a send that failed half-way, or a
   // visit deleted there. Offered for resending rather than silently dropped.
   const missingThere = places && !loadError
-    ? rows.filter(r => r.link && !r.link.ignored && !remoteVisits[r.key] && placeById.has(r.link.placeId))
+    ? rows.filter(r => r.link && !r.link.ignored && !remoteVisits[r.link.remoteId || r.key] && placeById.has(r.link.placeId))
     : [];
 
   const byPlace = useMemo(() => {
@@ -104,8 +118,11 @@ export function EatingOutPage() {
     setBusyKeys(keys, true);
     setRowErrors(prev => { const n = { ...prev }; for (const k of keys) delete n[k]; return n; });
     try {
+      // A match restored from Prep Day by day and amount keeps the visit's own
+      // id (remoteId); that's the one to remove there.
+      const idOf = ({ row, remove }) => (remove && row.link?.remoteId) || row.key;
       const ops = items.map(({ row, place, remove }) => (remove
-        ? { op: 'remove', externalId: row.key }
+        ? { op: 'remove', externalId: idOf({ row, remove }) }
         : { op: 'add', externalId: row.key, placeId: place.id, date: row.date, amount: Math.abs(Number(row.t.amount)), merchant: row.t.description }));
       const res = await fetch('/api/prepday', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ops }) });
       const data = await res.json().catch(() => ({}));
@@ -115,7 +132,8 @@ export function EatingOutPage() {
       const rules = {};
       const errs = {};
       for (const { row, place, remove } of items) {
-        if (!okKeys.has(row.key)) { errs[row.key] = data.results.find(r => r.externalId === row.key)?.error || 'Not logged'; continue; }
+        const id = idOf({ row, remove });
+        if (!okKeys.has(id)) { errs[row.key] = data.results.find(r => r.externalId === id)?.error || 'Not logged'; continue; }
         links[row.key] = remove ? { skipAuto: true } : { placeId: place.id, placeName: place.name, sentAt: new Date().toISOString() };
         const mk = merchantKey(row.t.description);
         if (!remove && remember && mk) rules[mk] = { placeId: place.id, placeName: place.name };
@@ -126,8 +144,9 @@ export function EatingOutPage() {
       setRemoteVisits(prev => {
         const next = { ...prev };
         for (const { row, place, remove } of items) {
-          if (!okKeys.has(row.key)) continue;
-          if (remove) delete next[row.key]; else next[row.key] = { placeId: place.id, date: row.date };
+          const id = idOf({ row, remove });
+          if (!okKeys.has(id)) continue;
+          if (remove) delete next[id]; else next[row.key] = { placeId: place.id, date: row.date };
         }
         return next;
       });
@@ -172,6 +191,12 @@ export function EatingOutPage() {
             ? <>Prep Day isn't connected yet. The secret that links the two apps hasn't been set (<code>PREPDAY_SYNC_SECRET</code> here, <code>WEALTH_SYNC_SECRET</code> on Prep Day).</>
             : <>Couldn't load your places from Prep Day: {loadError}</>}
           {' '}<button type="button" className={styles.linkBtn} onClick={loadPlaces}>Try again</button>
+        </div>
+      )}
+
+      {adopted > 0 && (
+        <div className={styles.notice} role="status" data-testid="eo-adopted">
+          Restored {adopted} match{adopted === 1 ? '' : 'es'} from Prep Day: charges you’d already matched that this device had lost track of.
         </div>
       )}
 
@@ -250,7 +275,7 @@ export function EatingOutPage() {
                               <span className="material-symbols-outlined">check_circle</span>
                               {linkedPlace.name}
                               {row.link.auto && <span className={styles.autoTag} title="Matched automatically: you matched this merchant to this place before">auto</span>}
-                              {places && !loadError && !remoteVisits[row.key] && <span className={styles.warnText}> · not in Prep Day</span>}
+                              {places && !loadError && !remoteVisits[row.link.remoteId || row.key] && <span className={styles.warnText}> · not in Prep Day</span>}
                             </span>
                           ) : row.link?.ignored ? (
                             <span className={styles.muted}>Ignored — not a place you track</span>

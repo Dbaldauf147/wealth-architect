@@ -152,3 +152,74 @@ export function autoLinkCandidates(transactions, placeLinks = {}, placeRules = {
   }
   return out;
 }
+
+const cents2 = n => Math.round(Math.abs(Number(n)) * 100);
+
+/**
+ * Matches Prep Day already has that this app has lost track of.
+ *
+ * Every match is sent to Prep Day as a visit keyed by the charge
+ * (externalId = keyOf(t)), and Prep Day keeps it. The record here
+ * (placeLinks, placeRules) lives in the synced config, which can miss them:
+ * made on a device whose config write never landed, or a browser whose
+ * storage was cleared. Then the page offered charges for matching that were
+ * already matched. So Prep Day's visits are read back in:
+ *
+ *   - a visit whose externalId is a charge here, with no link for it, is
+ *     adopted as that charge's link;
+ *   - failing that (the charge's key changed since: a new transaction ID), a
+ *     visit is matched to the one unlinked charge with the same day and
+ *     amount — and the same merchant, when the visit names one — and the link
+ *     remembers the visit's own id (remoteId) so it isn't offered for resending;
+ *   - each adopted merchant becomes a rule, unless it already has one, so its
+ *     next charge matches itself the way one matched here would.
+ *
+ * A charge marked here as ignored or deliberately unlinked (skipAuto) is left
+ * alone. Visits for places Prep Day no longer lists are skipped.
+ *
+ * @param visits  { [externalId]: { placeId, date?, amount?, merchant? } } from GET /api/prepday
+ * @param places  [{ id, name }] from the same call
+ * @returns { links: { [key]: link }, rules: { [merchantKey]: rule } } — empty when nothing to adopt
+ */
+export function adoptRemoteVisits(transactions, { placeLinks = {}, placeRules = {}, visits = {}, places = [], keyOf }) {
+  const links = {};
+  const rules = {};
+  const placeById = new Map((places || []).map(p => [p.id, p]));
+  const charges = [];
+  const byKey = new Map();
+  for (const t of transactions || []) {
+    if (!(Number(t.amount) < 0)) continue;
+    const key = keyOf(t);
+    const c = { t, key, date: isoDay(t.date) };
+    charges.push(c);
+    byKey.set(key, c);
+  }
+  // Visits already accounted for: linked under their own key, or adopted earlier by remoteId.
+  const claimed = new Set(Object.keys(placeLinks || {}));
+  for (const l of Object.values(placeLinks || {})) if (l?.remoteId) claimed.add(l.remoteId);
+
+  const adopt = (c, v, remoteId) => {
+    const place = placeById.get(v.placeId);
+    links[c.key] = { placeId: v.placeId, placeName: place.name, sentAt: v.loggedAt || v.createdAt || null, fromPrepDay: true, ...(remoteId ? { remoteId } : {}) };
+    const mk = merchantKey(c.t.description);
+    if (mk && !placeRules?.[mk] && !rules[mk]) rules[mk] = { placeId: v.placeId, placeName: place.name };
+  };
+
+  const leftover = [];
+  for (const [id, v] of Object.entries(visits || {})) {
+    if (!v?.placeId || !placeById.has(v.placeId) || claimed.has(id)) continue;
+    const c = byKey.get(id);
+    if (c) { adopt(c, v, null); claimed.add(id); } else leftover.push([id, v]);
+  }
+
+  for (const [id, v] of leftover) {
+    const day = isoDay(v.date);
+    if (!day || v.amount == null) continue;
+    const want = cents2(v.amount);
+    const merchant = v.merchant ? String(v.merchant).trim().toLowerCase() : null;
+    const hits = charges.filter(c => c.date === day && cents2(c.t.amount) === want && !placeLinks[c.key] && !links[c.key]
+      && (!merchant || String(c.t.description || '').trim().toLowerCase() === merchant));
+    if (hits.length === 1) adopt(hits[0], v, id);
+  }
+  return { links, rules };
+}

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { merchantKey, nameScore, suggestPlace, isEatingOutCharge, isoDay, autoLinkCandidates, eatingOutRows } from './placeMatch.js';
+import { merchantKey, nameScore, suggestPlace, isEatingOutCharge, isoDay, autoLinkCandidates, eatingOutRows, adoptRemoteVisits } from './placeMatch.js';
 
 describe('merchantKey', () => {
   it('strips processor prefixes, store numbers and tails', () => {
@@ -117,5 +117,48 @@ describe('eatingOutRows', () => {
 
   it('suggests nothing before the places have loaded', () => {
     expect(eatingOutRows(txns, { months: null, keyOf, now }).every(r => r.suggestion === null)).toBe(true);
+  });
+});
+
+describe('adoptRemoteVisits', () => {
+  const keyOf = t => t.transactionId;
+  const places = [{ id: 'p1', name: 'Bright Side Cafe' }, { id: 'p2', name: 'Ammazzacaffè' }];
+  const txns = [
+    { transactionId: 't1', date: '11/23/2026', description: 'Sq *bright Side', amount: -6.26, category: 'Coffee' },
+    { transactionId: 't2', date: '11/13/2026', description: 'Sq *bright Side', amount: -8.98, category: 'Coffee' },
+    { transactionId: 't3', date: '11/22/2026', description: 'Sq *ammazzacaffe', amount: -162, category: 'Restaurants' },
+  ];
+
+  it('adopts a visit keyed by a charge it has no link for, and remembers the merchant', () => {
+    const { links, rules } = adoptRemoteVisits(txns, { visits: { t1: { placeId: 'p1', date: '2026-11-23' } }, places, keyOf });
+    expect(links).toEqual({ t1: { placeId: 'p1', placeName: 'Bright Side Cafe', sentAt: null, fromPrepDay: true } });
+    expect(rules).toEqual({ 'bright side': { placeId: 'p1', placeName: 'Bright Side Cafe' } });
+  });
+
+  it('leaves alone what is linked, ignored or unlinked here, and keeps existing rules', () => {
+    const placeLinks = { t1: { placeId: 'p1' }, t2: { skipAuto: true }, t3: { ignored: true } };
+    const visits = { t1: { placeId: 'p1' }, t2: { placeId: 'p1' }, t3: { placeId: 'p2' } };
+    expect(adoptRemoteVisits(txns, { placeLinks, visits, places, keyOf })).toEqual({ links: {}, rules: {} });
+    const placeRules = { 'bright side': { placeId: 'p9', placeName: 'Other' } };
+    expect(adoptRemoteVisits(txns, { placeRules, visits: { t2: { placeId: 'p1' } }, places, keyOf }).rules).toEqual({});
+  });
+
+  it('skips visits for places Prep Day no longer lists, and charges not in the ledger', () => {
+    const visits = { t1: { placeId: 'gone' }, zzz: { placeId: 'p1' } };
+    expect(adoptRemoteVisits(txns, { visits, places, keyOf })).toEqual({ links: {}, rules: {} });
+  });
+
+  it('matches a visit whose charge key changed by day, amount and merchant, keeping its id', () => {
+    const visits = { 'old-id': { placeId: 'p2', date: '2026-11-22', amount: 162, merchant: 'Sq *ammazzacaffe' } };
+    const { links } = adoptRemoteVisits(txns, { visits, places, keyOf });
+    expect(links).toEqual({ t3: { placeId: 'p2', placeName: 'Ammazzacaffè', sentAt: null, fromPrepDay: true, remoteId: 'old-id' } });
+    // Once adopted it's claimed: nothing more to do.
+    expect(adoptRemoteVisits(txns, { placeLinks: links, visits, places, keyOf }).links).toEqual({});
+  });
+
+  it('does not guess when day and amount fit more than one charge', () => {
+    const twins = [...txns, { transactionId: 't4', date: '11/22/2026', description: 'Other place', amount: -162, category: 'Restaurants' }];
+    const visits = { 'old-id': { placeId: 'p2', date: '2026-11-22', amount: 162 } };
+    expect(adoptRemoteVisits(twins, { visits, places, keyOf }).links).toEqual({});
   });
 });
