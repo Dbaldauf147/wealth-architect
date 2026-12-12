@@ -436,3 +436,27 @@ th.figured .scope { color: #00684a; }
   font-size: 12.5px;
   max-width: 760px;
 }
+
+/* Deal scope: hidden until the company name is hovered or focused. */
+.scopeHover {
+  position: relative;
+  cursor: help;
+  border-bottom: 1px dotted var(--color-text-secondary, #94a3b8);
+  outline: none;
+}
+.scopeTip {
+  position: fixed;
+  z-index: 50;
+  width: max-content;
+  max-width: 420px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: #0f172a;
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+  white-space: normal;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.18);
+  pointer-events: none;
+}
