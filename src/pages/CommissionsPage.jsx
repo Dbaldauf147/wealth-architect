@@ -94,6 +94,31 @@ function PaymentPill({ payment }) {
 
 const RELATIVE_TITLE = { [-1]: 'Last month’s commission', 0: 'This month’s commission', 1: 'Next month’s commission' };
 
+/* A deal's company name; its scope shows only while hovered or focused. The
+   tip is fixed-positioned so the table's scroll wrapper can't clip it. */
+function ScopeHover({ company, scope }) {
+  const [pos, setPos] = useState(null);
+  const show = e => {
+    const r = e.currentTarget.getBoundingClientRect();
+    setPos({ left: Math.max(8, Math.min(r.left, window.innerWidth - 440)), top: r.bottom + 6 });
+  };
+  const hide = () => setPos(null);
+  const open = pos != null;
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = () => setPos(null);
+    window.addEventListener('scroll', close, true);
+    return () => window.removeEventListener('scroll', close, true);
+  }, [open]);
+  return (
+    <span className={own.scopeHover} tabIndex={0} aria-label={`${company}: ${scope}`} data-testid="deal-company"
+      onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide}>
+      {company}
+      {pos && <span className={own.scopeTip} role="tooltip" style={pos}>{scope}</span>}
+    </span>
+  );
+}
+
 function MonthForecastCard({ commissions, takeHome, paychecks }) {
   const [offset, setOffset] = useState(1);
   const months = useMemo(() => {
@@ -161,7 +186,12 @@ function MonthForecastCard({ commissions, takeHome, paychecks }) {
           <tbody>
             {f.deals.map((d, i) => (
               <tr key={`${d.account}|${d.project}|${i}`} data-status={d.status}>
-                <td>{d.company}{d.scope && <span className={styles.muted}> · {d.scope}</span>}<PaymentPill payment={d.payment} /></td>
+                <td>
+                  {d.scope
+                    ? <ScopeHover company={d.company} scope={d.scope} />
+                    : d.company}
+                  <PaymentPill payment={d.payment} />
+                </td>
                 <td><span className={`${own.badge} ${PAYCHECK_STATUS[d.status].className}`} title={DEAL_STATUS_HINT[d.status]}>{PAYCHECK_STATUS[d.status].label}</span></td>
                 <td className={styles.num}>{d.expected != null ? cents(d.expected) : <span className={styles.muted} title="New this month: no earlier month to project from">—</span>}</td>
                 <td className={styles.num}>{d.actual != null ? cents(d.actual) : <span className={styles.muted}>—</span>}</td>
