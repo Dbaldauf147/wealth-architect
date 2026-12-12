@@ -94,11 +94,35 @@ export function monthEnd(ym) {
   return new Date(y, m, 0);
 }
 
+/** A BFO opp name as the tracker keys it: trimmed, lower case, single spaces. */
+export const bfoKey = v => String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+/**
+ * What the tracker's BFO popup says about a row's opp, from the summary it
+ * publishes (Prospect Tracker utils/commissionBfoSummary): the opp's Scope,
+ * its Commission table's payment status, and the months whose commission is
+ * marked OK there. The BFO name itself stays in the tracker.
+ * @returns { scope, payment: { status, actual, expected, diff } | null, okMonths: [] } | null
+ */
+export function trackerReview(summary, bfoName) {
+  const s = summary && bfoName ? summary[bfoKey(bfoName)] : null;
+  if (!s || typeof s !== 'object') return null;
+  const p = s.payment;
+  return {
+    scope: String(s.scope || '').trim(),
+    payment: p && ['overpaid', 'underpaid', 'exact'].includes(p.status)
+      ? { status: p.status, actual: Number(p.actual) || 0, expected: Number(p.expected) || 0, diff: Number(p.diff) || 0 }
+      : null,
+    okMonths: Array.isArray(s.okMonths) ? s.okMonths.filter(m => /^\d{4}-\d{2}$/.test(m)) : [],
+  };
+}
+
 /**
  * Tracker rows → one record per commission.
- * @returns [{ id, account, project, rate, start, end, months: { 'YYYY-MM': amount }, total, lastPaid, active }]
+ * @param summary  the tracker's BFO summary (see trackerReview), optional
+ * @returns [{ id, account, project, rate, start, end, months: { 'YYYY-MM': amount }, total, lastPaid, active, review }]
  */
-export function parseCommissionRows(rows, today = new Date()) {
+export function parseCommissionRows(rows, today = new Date(), summary = null) {
   const out = [];
   for (const [i, row] of (Array.isArray(rows) ? rows : []).entries()) {
     if (!row || typeof row !== 'object') continue;
@@ -125,6 +149,7 @@ export function parseCommissionRows(rows, today = new Date()) {
       total: Math.round(keys.reduce((s, k) => s + months[k], 0) * 100) / 100,
       lastPaid,
       active: (!!end && end >= startOfDay(today)) || !!recent,
+      review: trackerReview(summary, row['BFO Name']),
     });
   }
   return out;
@@ -264,9 +289,10 @@ const isRef = t => /\d/.test(t);
  * { company: 'Berkeley Partners', scope: 'BECS · one-time' }. A project that
  * just repeats the company name has no scope; any other plain title is kept
  * as the scope.
+ * With `trackerScope` (the opp's Scope on the tracker) that replaces the code.
  * @returns { company, scope, label, full }  (label = "company · scope", full = the original)
  */
-export function dealDisplay({ account, project } = {}) {
+export function dealDisplay({ account, project, trackerScope } = {}) {
   const company = String(account || '').trim();
   const title = String(project || '').trim();
   const full = [company, title].filter(Boolean).join(' · ') || '—';
@@ -281,6 +307,14 @@ export function dealDisplay({ account, project } = {}) {
     const a = squash(company);
     const t = squash(title);
     scope = a && t && (a.includes(t) || t.includes(a)) ? '' : title;
+  }
+  // The opp's own Scope from the tracker ("Strategic sourcing, Client sends
+  // invoices") reads better than the title's scope code; the
+  // recurring / one-time flag is kept beside it.
+  const own = String(trackerScope || '').trim();
+  if (own) {
+    const flag = words.slice(1).find(w => RECURRING.test(w));
+    scope = [own, flag ? (/^non/i.test(flag) ? 'one-time' : 'recurring') : ''].filter(Boolean).join(' · ');
   }
   const name = company || (words[0] || title) || '—';
   return { company: name, scope, label: scope ? `${name} · ${scope}` : name, full };
