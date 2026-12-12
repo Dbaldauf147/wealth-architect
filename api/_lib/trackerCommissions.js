@@ -25,8 +25,12 @@ export function trackerDb() {
   return getFirestore(getApp(APP_NAME));
 }
 
-export async function readMirror(db) {
-  const ref = db.collection('userSettings').doc(OWNER_UID).collection('localMirrors').doc(MIRROR_KEY);
+// Each BFO opp's Scope, payment status and OK-marked months, published by
+// the tracker's Commissions tab (its utils/commissionBfoSummary).
+const SUMMARY_KEY = 'commission-bfo-summary';
+
+export async function readMirror(db, key = MIRROR_KEY) {
+  const ref = db.collection('userSettings').doc(OWNER_UID).collection('localMirrors').doc(key);
   const snap = await ref.get();
   if (!snap.exists) return null;
   const data = snap.data() || {};
@@ -44,12 +48,25 @@ export async function readMirror(db) {
   return { json, updatedAt: Number(data.updatedAt) || null };
 }
 
+/** The tracker's per-opp summary, or null when it has none (or it can't be
+ *  read): the commissions still show without it, just without the review. */
+export async function readBfoSummary(db) {
+  try {
+    const mirror = await readMirror(db, SUMMARY_KEY);
+    const parsed = mirror?.json ? JSON.parse(mirror.json) : null;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (err) {
+    console.warn('tracker BFO summary unreadable:', err?.message || err);
+    return null;
+  }
+}
+
 /** The parsed commissions table, or [] when the tracker has none saved.
  *  Throws when it can't be read. */
 export async function readTrackerCommissions() {
   const db = trackerDb();
   if (!db) throw new Error('Missing FIREBASE_SERVICE_ACCOUNT_JSON');
-  const mirror = await readMirror(db);
+  const [mirror, summary] = await Promise.all([readMirror(db), readBfoSummary(db)]);
   if (!mirror || !mirror.json) return [];
-  return parseCommissionRows(JSON.parse(mirror.json));
+  return parseCommissionRows(JSON.parse(mirror.json), new Date(), summary);
 }

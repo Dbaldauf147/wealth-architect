@@ -69,12 +69,29 @@ const PAYCHECK_STATUS = {
   actual: { label: 'Actual', className: own.badgeActual },
   expected: { label: 'Expected', className: own.badgeExpected },
   missing: { label: 'Missing', className: own.badgeMissing },
+  ok: { label: '✓ OK', className: own.badgeOk },
 };
 const DEAL_STATUS_HINT = {
+  ok: 'Checked off: this month is marked OK on the Prospect Tracker',
   actual: 'Figured out: the tracker has this month’s amount',
   expected: 'Not in the tracker yet: carried forward from its last recorded month',
   missing: 'Payday has passed and the tracker still has no amount for this month',
 };
+const PAYMENT_LABEL = { overpaid: 'Overpaid', underpaid: 'Underpaid', exact: 'Paid as expected' };
+
+/* The tracker's BFO popup status for the deal's opp: its Commission table,
+   recorded + projected over the term against expected. */
+function PaymentPill({ payment }) {
+  if (!payment) return null;
+  const { status, actual, expected, diff } = payment;
+  return (
+    <span className={`${own.payPill} ${status === 'underpaid' ? own.payBad : own.payGood}`} data-testid="deal-payment"
+      title={`On the Prospect Tracker: ${cents(actual)} commission (recorded + projected) against ${cents(expected)} expected over the term`}>
+      {PAYMENT_LABEL[status]}{status === 'exact' ? '' : ` by ${money(Math.abs(diff))}`}
+    </span>
+  );
+}
+
 const RELATIVE_TITLE = { [-1]: 'Last month’s commission', 0: 'This month’s commission', 1: 'Next month’s commission' };
 
 function MonthForecastCard({ commissions, takeHome, paychecks }) {
@@ -88,7 +105,7 @@ function MonthForecastCard({ commissions, takeHome, paychecks }) {
   const act = useMemo(() => paycheckActual(f, paychecks, takeHome, new Date()), [f, paychecks, takeHome]);
   const rate = takeHome ?? 0.6;
   const badge = PAYCHECK_STATUS[act.status];
-  const dealCounts = { actual: 0, expected: 0, missing: 0 };
+  const dealCounts = { ok: 0, actual: 0, expected: 0, missing: 0 };
   for (const d of f.deals) dealCounts[d.status] += 1;
   const compared = f.deals.filter(d => d.diff != null);
   const dealTotals = {
@@ -144,7 +161,7 @@ function MonthForecastCard({ commissions, takeHome, paychecks }) {
           <tbody>
             {f.deals.map((d, i) => (
               <tr key={`${d.account}|${d.project}|${i}`} data-status={d.status}>
-                <td>{d.company}{d.scope && <span className={styles.muted}> · {d.scope}</span>}</td>
+                <td>{d.company}{d.scope && <span className={styles.muted}> · {d.scope}</span>}<PaymentPill payment={d.payment} /></td>
                 <td><span className={`${own.badge} ${PAYCHECK_STATUS[d.status].className}`} title={DEAL_STATUS_HINT[d.status]}>{PAYCHECK_STATUS[d.status].label}</span></td>
                 <td className={styles.num}>{d.expected != null ? cents(d.expected) : <span className={styles.muted} title="New this month: no earlier month to project from">—</span>}</td>
                 <td className={styles.num}>{d.actual != null ? cents(d.actual) : <span className={styles.muted}>—</span>}</td>
@@ -159,10 +176,10 @@ function MonthForecastCard({ commissions, takeHome, paychecks }) {
               <tr data-testid="month-forecast-total">
                 <td colSpan={2}>
                   <b>Total</b>{' '}
-                  <span className={styles.muted}>· {f.deals.length} deal{f.deals.length === 1 ? '' : 's'}{dealCounts.actual ? `, ${dealCounts.actual} actual` : ''}{dealCounts.expected ? `, ${dealCounts.expected} expected` : ''}{dealCounts.missing ? `, ${dealCounts.missing} missing` : ''}</span>
+                  <span className={styles.muted}>· {f.deals.length} deal{f.deals.length === 1 ? '' : 's'}{dealCounts.ok ? `, ${dealCounts.ok} OK` : ''}{dealCounts.actual ? `, ${dealCounts.actual} actual` : ''}{dealCounts.expected ? `, ${dealCounts.expected} expected` : ''}{dealCounts.missing ? `, ${dealCounts.missing} missing` : ''}</span>
                 </td>
                 <td className={styles.num}><b>{cents(dealTotals.expected)}</b></td>
-                <td className={styles.num}><b>{dealCounts.actual ? cents(dealTotals.actual) : '—'}</b></td>
+                <td className={styles.num}><b>{f.deals.some(d => d.actual != null) ? cents(dealTotals.actual) : '—'}</b></td>
                 <td className={styles.num} title={`Across the ${dealTotals.compared} deal${dealTotals.compared === 1 ? '' : 's'} with both an expected and an actual figure`}>{dealTotals.compared ? <span style={{ color: diffColor(dealTotals.diff) }}>{signed(dealTotals.diff)}</span> : <span className={styles.muted}>—</span>}</td>
                 <td className={styles.num}><b>{cents(f.total * rate)}</b></td>
               </tr>

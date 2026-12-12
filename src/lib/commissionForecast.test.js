@@ -142,6 +142,25 @@ describe('monthForecast deal status: expected vs actual', () => {
   });
 });
 
+describe('monthForecast with the tracker\'s review of the opp', () => {
+  const review = { scope: 'Strategic sourcing, Client sends invoices', payment: { status: 'overpaid', actual: 3974, expected: 3407, diff: 567 }, okMonths: ['2026-12'] };
+  const reviewed = [{ ...commissions[0], review }, ...commissions.slice(1)];
+
+  it('names the deal by the opp\'s Scope instead of the scope code', () => {
+    const f = monthForecast(reviewed, '2026-12', today);
+    expect(f.deals.find(x => x.company === 'Prologis')).toMatchObject({ scope: 'Strategic sourcing, Client sends invoices · recurring', payment: review.payment });
+    expect(f.deals.find(x => x.company === 'Berkeley Partners')).toMatchObject({ scope: 'BECS · one-time', payment: null });
+  });
+
+  it('checks off a month marked OK on the tracker, even once payday has passed with no figure', () => {
+    // Dec 2026 earned → Jan 2027 paycheck, projected; payday gone by.
+    const f = monthForecast(reviewed, '2027-01', d('2027-01-30'));
+    expect(f.deals.find(x => x.company === 'Prologis')).toMatchObject({ status: 'ok', actual: null, expected: 1014 });
+    // Nov 2026 isn't marked: Dec's paycheck stays actual.
+    expect(monthForecast(reviewed, '2026-12', today).deals.find(x => x.company === 'Prologis').status).toBe('actual');
+  });
+});
+
 describe('statementGap', () => {
   const act = (expectedTakeHome, commission) => ({ status: 'actual', expectedTakeHome, actual: { commission }, diff: Math.round((commission - expectedTakeHome) * 100) / 100 });
 

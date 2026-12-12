@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  parseMoney, parseRate, yearForMonth, payMonthOf, parseCommissionRows, earnedByMonth, payouts, payoutFor, paychecksIn, expectedPayouts, dealDisplay,
+  parseMoney, parseRate, yearForMonth, payMonthOf, parseCommissionRows, earnedByMonth, payouts, payoutFor, paychecksIn, expectedPayouts, dealDisplay, trackerReview,
 } from './commissions.js';
 
 const d = s => { const [y, m, day] = s.split('-').map(Number); return new Date(y, m - 1, day); };
@@ -126,8 +126,33 @@ describe('dealDisplay', () => {
   it('keeps a plain project title as the scope', () => {
     expect(d('Griffis', 'Benchmarking').label).toBe('Griffis · Benchmarking');
   });
+  it('uses the tracker\'s Scope in place of the code, keeping recurring / one-time', () => {
+    const t = (project, trackerScope) => dealDisplay({ account: 'BlackRock', project, trackerScope });
+    expect(t('Blackrock, Inc._MSA KTM-32426_SUSUP_Recurring', 'Strategic sourcing, Client sends invoices').label).toBe('BlackRock · Strategic sourcing, Client sends invoices · recurring');
+    expect(t('Strategic Hotels', 'Benchmarking').scope).toBe('Benchmarking');
+    expect(t('Blackrock, Inc._MSA KTM-32426_SUSUP_Recurring', '  ').scope).toBe('SUSUP · recurring');
+  });
   it('keeps the full title for tooltips and copes with blanks', () => {
     expect(d('BlackRock', 'Blackrock, Inc._MSA KTM-32426_SUSUP_Recurring').full).toBe('BlackRock · Blackrock, Inc._MSA KTM-32426_SUSUP_Recurring');
     expect(d('', '').label).toBe('—');
+  });
+});
+
+describe('trackerReview', () => {
+  const summary = { 'sb - willco llc': { bfo: 'SB - Willco LLC', scope: 'Strategic sourcing', payment: { status: 'overpaid', actual: 3974, expected: 3407, diff: 567 }, okMonths: ['2026-10', 'bad'] } };
+  it('finds the opp by its BFO name, however it is spaced or cased, without passing the name on', () => {
+    const r = trackerReview(summary, '  SB -  Willco LLC ');
+    expect(r).toEqual({ scope: 'Strategic sourcing', payment: { status: 'overpaid', actual: 3974, expected: 3407, diff: 567 }, okMonths: ['2026-10'] });
+  });
+  it('is null with no summary, no BFO name, or an opp it does not know', () => {
+    expect(trackerReview(null, 'SB - Willco LLC')).toBeNull();
+    expect(trackerReview(summary, '')).toBeNull();
+    expect(trackerReview(summary, 'Other')).toBeNull();
+  });
+  it('rides along on each parsed row', () => {
+    const [c] = parseCommissionRows([{ 'BFO Name': 'SB - Willco LLC', 'Account Name': 'Willco', 'Comm Start Date': '11/1/2025', 'Comm End Date': '10/31/2026', September: '$315.00' }], new Date(2026, 11, 12), summary);
+    expect(c.review.scope).toBe('Strategic sourcing');
+    expect(c.months).toEqual({ '2026-09': 315 });
+    expect(parseCommissionRows([{ 'Account Name': 'X' }])[0].review).toBeNull();
   });
 });
