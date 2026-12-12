@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCommissions } from '../hooks/useCommissions';
 import { useData, useDataActions } from '../contexts/DataContext';
-import { monthLabel, expectedPayouts, dealDisplay } from '../lib/commissions';
+import { monthLabel, dealDisplay } from '../lib/commissions';
 import { computeIncome, commissionTakeHome, monthKeysEnding, monthKeyFor } from '../lib/income';
 import {
-  baseSalary, paySchedule, commissionRows, chartPoints, rawSheetRows, chartSheetRows,
+  baseSalary, commissionRows, chartPoints, rawSheetRows, chartSheetRows,
   expectedVsActual, expectedVsActualTotals, expectedVsActualSheetRows,
   payByMonth, payByMonthSheetRows, payByMonthPaycheckRows, dealHistory, dealHistorySheetRows, monthEndBase, addMonths, gapReasonSheetRows,
   CHART_RANGES, STATUSES,
@@ -154,62 +154,6 @@ function MonthForecastCard({ commissions, takeHome, paychecks }) {
               </tr>
             )}
           </tfoot>
-        </table>
-      </div>
-    </section>
-  );
-}
-
-/* Every payday ahead: mid-month (base) and month-end (base + commission). */
-function PayScheduleCard({ schedule, takeHome }) {
-  const rate = Math.round((takeHome ?? 0.6) * 100);
-  return (
-    <section className={styles.card} data-testid="commissions-pay-schedule">
-      <div className={styles.cardHead}>
-        <div>
-          <h2 className={styles.cardTitle}>Pay schedule</h2>
-          <div className={styles.cardHint}>
-            Twice a month for the next 12 months. Commission take-home is the pre-tax amount at {rate}%, the share past month-end paychecks actually carried
-            {takeHome == null ? ' (a default, until there’s history to measure)' : ''}. Weekend paydays move to the Friday before.
-          </div>
-        </div>
-      </div>
-      <div className={styles.tableWrap}>
-        <table className={styles.table}>
-          <thead>
-            <tr>
-              <th>Date</th>
-              <th>Paycheck</th>
-              <th className={styles.num}>Base</th>
-              <th className={styles.num}>Commission (pre-tax)</th>
-              <th className={styles.num}>Commission take-home</th>
-              <th className={styles.num}>Expected total</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {schedule.map(p => (
-              <tr key={`${p.dateKey}-${p.kind}`}>
-                <td className={styles.nowrap}>{dayShort(p.date)}</td>
-                <td className={styles.nowrap}>
-                  <i className={p.kind === 'mid' ? own.kindMid : own.kindEnd} />
-                  {p.kind === 'mid' ? 'Mid-month' : 'Month-end'}
-                  {p.kind === 'end' && p.earnedMonth && <span className={styles.muted}> · {monthLabel(p.earnedMonth, { month: 'short' })} commission</span>}
-                </td>
-                <td className={styles.num}>{cents(p.base)}</td>
-                <td className={styles.num}>
-                  {p.kind === 'mid' ? <span className={styles.muted}>—</span> : p.commissionPreTax ? <>{cents(p.commissionPreTax)}{p.projected && <span className={styles.muted}> (projected)</span>}</> : <span className={styles.muted}>$0</span>}
-                </td>
-                <td className={styles.num}>{p.kind === 'mid' ? <span className={styles.muted}>—</span> : cents(p.commissionTakeHome)}</td>
-                <td className={styles.num}><b>{cents(p.total)}</b></td>
-                <td className={styles.nowrap}>
-                  {p.status === 'received'
-                    ? <span className={own.statusReceived}>Received {cents(p.received)}</span>
-                    : <span className={own.statusExpected} title={p.late ? 'This payday has passed with no deposit in your transactions yet. It still counts as expected for the month.' : undefined}>{p.late ? 'Expected · not in yet' : 'Expected'}</span>}
-                </td>
-              </tr>
-            ))}
-          </tbody>
         </table>
       </div>
     </section>
@@ -1089,14 +1033,13 @@ export function CommissionsPage() {
   const { transactions, incomeCategories } = useData();
   // Paychecks split into base + commission exactly as the Income page does.
   const pay = useMemo(() => {
-    if (!transactions?.length) return { base: null, schedule: [], takeHome: null, paychecks: [] };
+    if (!transactions?.length) return { base: null, takeHome: null, paychecks: [] };
     const now = new Date();
     const { paychecks } = computeIncome({ transactions, incomeCategories, monthKeys: monthKeysEnding(monthKeyFor(now), 13), today: now });
     const base = baseSalary(paychecks, now);
     const takeHome = commissionTakeHome(paychecks, payouts, now);
-    const schedule = paySchedule({ base, paychecks, expected: expectedPayouts(commissions, now), takeHome, today: now });
-    return { base, schedule, takeHome, paychecks };
-  }, [transactions, incomeCategories, commissions, payouts]);
+    return { base, takeHome, paychecks };
+  }, [transactions, incomeCategories, payouts]);
 
   if (loading && !commissions.length) return <div className={styles.empty}>Reading the Prospect Tracker…</div>;
   if (error && !commissions.length) return <div className={styles.empty}>Couldn’t read the Prospect Tracker: {error}</div>;
@@ -1105,7 +1048,6 @@ export function CommissionsPage() {
   return (
     <div className={styles.page}>
       <MonthForecastCard commissions={commissions} takeHome={pay.takeHome} paychecks={pay.paychecks} />
-      {pay.schedule.length > 0 && <PayScheduleCard schedule={pay.schedule} takeHome={pay.takeHome} />}
       <CommissionChartCard commissions={commissions} takeHome={pay.takeHome} paychecks={pay.paychecks} base={pay.base} />
 
     </div>
