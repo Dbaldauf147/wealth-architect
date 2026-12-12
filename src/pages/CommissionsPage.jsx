@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCommissions } from '../hooks/useCommissions';
 import { useData, useDataActions } from '../contexts/DataContext';
-import { earnedByMonth, monthLabel, ymKey, expectedPayouts, dealDisplay } from '../lib/commissions';
+import { monthLabel, expectedPayouts, dealDisplay } from '../lib/commissions';
 import { computeIncome, commissionTakeHome, monthKeysEnding, monthKeyFor } from '../lib/income';
 import {
   baseSalary, paySchedule, commissionRows, chartPoints, rawSheetRows, chartSheetRows,
@@ -21,13 +21,7 @@ import modal from '../components/CategoryDrilldownModal.module.css';
 
 const money = n => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(n);
 const dayY = d => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-const shortDate = s => (s ? new Date(`${s}T00:00:00`).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : '—');
 const pct = r => (r == null ? '—' : `${Math.round(r * 1000) / 10}%`);
-const VIEWS = [
-  { id: 'active', label: 'Active' },
-  { id: 'all', label: 'All' },
-];
-
 const cents = n => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
 const dayShort = d => d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
 const axis = n => (n >= 1000 ? `$${Math.round(n / 100) / 10}k` : `$${Math.round(n)}`);
@@ -955,7 +949,7 @@ function CommissionChartCard({ commissions, takeHome, paychecks, base }) {
         <CommissionChart points={points} selected={selected} onSelect={setSelected} />
       )}
 
-      {sel ? (
+      {sel && !isPay ? (
         <div className={own.detail} data-testid="commissions-chart-detail">
           <div className={own.detailHead}>
             <div>
@@ -1042,7 +1036,7 @@ function CommissionChartCard({ commissions, takeHome, paychecks, base }) {
             <div className={styles.muted}>{wholePaycheck ? 'The tracker expected no commission in this paycheck.' : 'No commission in this paycheck with the current filters.'}</div>
           )}
         </div>
-      ) : points.length > 0 && <div className={own.hint}>Tip: click any bar to see {isPay ? 'the commissions in that paycheck across 24 months, past and projected.' : eva ? 'how the paycheck compares and export its deals.' : 'and export its deals.'}</div>}
+      ) : !sel && points.length > 0 && <div className={own.hint}>Tip: click any bar to see {isPay ? 'the commissions in that paycheck across 24 months, past and projected.' : eva ? 'how the paycheck compares and export its deals.' : 'and export its deals.'}</div>}
       {isPay && popup && (() => {
         const point = payPoints.find(p => p.payMonth === popup.payMonth);
         // Per month, a click means the month: show it through its month-end paycheck.
@@ -1054,13 +1048,8 @@ function CommissionChartCard({ commissions, takeHome, paychecks, base }) {
 }
 
 export function CommissionsPage() {
-  const { loading, error, updatedAt, commissions, payouts } = useCommissions();
+  const { loading, error, commissions, payouts } = useCommissions();
   const { transactions, incomeCategories } = useData();
-  const [view, setView] = useState('all');
-  const [sort, setSort] = useState('recent');
-
-  const today = new Date();
-
   // Paychecks split into base + commission exactly as the Income page does.
   const pay = useMemo(() => {
     if (!transactions?.length) return { base: null, schedule: [], takeHome: null, paychecks: [] };
@@ -1071,25 +1060,6 @@ export function CommissionsPage() {
     const schedule = paySchedule({ base, paychecks, expected: expectedPayouts(commissions, now), takeHome, today: now });
     return { base, schedule, takeHome, paychecks };
   }, [transactions, incomeCategories, commissions, payouts]);
-  const byMonth = useMemo(() => earnedByMonth(commissions), [commissions]);
-  // The last 12 months that have ended, oldest first.
-  const last12 = useMemo(() => {
-    const out = [];
-    for (let i = 12; i >= 1; i--) {
-      const d = new Date(today.getFullYear(), today.getMonth() - i, 1);
-      const key = ymKey(d.getFullYear(), d.getMonth());
-      out.push({ key, amount: byMonth[key] || 0 });
-    }
-    return out;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [byMonth]);
-  const max = Math.max(1, ...last12.map(m => m.amount));
-
-  const rows = useMemo(() => {
-    const list = commissions.filter(c => (view === 'active' ? c.active : true));
-    const key = sort === 'total' ? (c => -c.total) : (c => -(c.lastPaid ? Number(c.lastPaid.replace('-', '')) : 0));
-    return [...list].sort((a, b) => key(a) - key(b) || a.account.localeCompare(b.account));
-  }, [commissions, view, sort]);
 
   if (loading && !commissions.length) return <div className={styles.empty}>Reading the Prospect Tracker…</div>;
   if (error && !commissions.length) return <div className={styles.empty}>Couldn’t read the Prospect Tracker: {error}</div>;
@@ -1101,92 +1071,6 @@ export function CommissionsPage() {
       {pay.schedule.length > 0 && <PayScheduleCard schedule={pay.schedule} takeHome={pay.takeHome} />}
       <CommissionChartCard commissions={commissions} takeHome={pay.takeHome} paychecks={pay.paychecks} base={pay.base} />
 
-      <div className={styles.controls}>
-        <div className={styles.segment} role="group" aria-label="Which commissions">
-          {VIEWS.map(v => (
-            <button key={v.id} type="button" className={`${styles.segmentBtn} ${view === v.id ? styles.segmentActive : ''}`} onClick={() => setView(v.id)}>
-              {v.label}
-            </button>
-          ))}
-        </div>
-        <div className={styles.segment} role="group" aria-label="Sort">
-          {[{ id: 'recent', label: 'Latest paid' }, { id: 'total', label: 'Biggest' }].map(s => (
-            <button key={s.id} type="button" className={`${styles.segmentBtn} ${sort === s.id ? styles.segmentActive : ''}`} onClick={() => setSort(s.id)}>
-              {s.label}
-            </button>
-          ))}
-        </div>
-        <div className={styles.controlsNote}>
-          Read from the Prospect Tracker{updatedAt ? ` (last edited there ${dayY(new Date(updatedAt))})` : ''}; edit it there.
-          {error && ` Couldn’t refresh just now (${error}) — showing the last copy.`}
-        </div>
-      </div>
-
-      <section className={styles.card}>
-        <div className={styles.cardHead}>
-          <div>
-            <h2 className={styles.cardTitle}>By month earned</h2>
-            <div className={styles.cardHint}>Each is paid in the following month’s month-end paycheck.</div>
-          </div>
-        </div>
-        <div className={styles.tableWrap}>
-          <table className={styles.table} data-testid="commissions-months">
-            <tbody>
-              {[...last12].reverse().map(m => (
-                <tr key={m.key}>
-                  <td className={styles.nowrap}>{monthLabel(m.key, { month: 'short', year: 'numeric' })}</td>
-                  <td className={styles.shareCell}>
-                    <div className={styles.shareBar}><div style={{ width: `${Math.max(m.amount ? 2 : 0, (m.amount / max) * 100)}%`, background: '#2a78d6' }} /></div>
-                  </td>
-                  <td className={styles.num}>{m.amount ? money(m.amount) : <span className={styles.muted}>—</span>}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className={styles.card}>
-        <div className={styles.cardHead}>
-          <div>
-            <h2 className={styles.cardTitle}>{view === 'active' ? 'Active commissions' : 'Every commission'}</h2>
-            <div className={styles.cardHint}>
-              Active: the window hasn’t ended, or it paid within the last two months.
-            </div>
-          </div>
-        </div>
-        <div className={styles.tableWrap}>
-          <table className={styles.table} data-testid="commissions-table">
-            <thead>
-              <tr>
-                <th>Account</th>
-                <th>Project</th>
-                <th className={styles.num}>Rate</th>
-                <th>Window</th>
-                <th>Status</th>
-                <th>Last paid</th>
-                <th className={styles.num}>Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map(c => (
-                <tr key={c.id}>
-                  <td>{c.account || '—'}</td>
-                  <td className={styles.muted}>{c.project || '—'}</td>
-                  <td className={styles.num}>{pct(c.rate)}</td>
-                  <td className={styles.nowrap}>{shortDate(c.start)} – {shortDate(c.end)}</td>
-                  <td>{c.active ? 'Active' : <span className={styles.muted}>Ended</span>}</td>
-                  <td className={styles.nowrap}>
-                    {c.lastPaid ? <>{monthLabel(c.lastPaid, { month: 'short', year: 'numeric' })} <span className={styles.muted}>{money(c.months[c.lastPaid])}</span></> : <span className={styles.muted}>—</span>}
-                  </td>
-                  <td className={styles.num}>{money(c.total)}</td>
-                </tr>
-              ))}
-              {!rows.length && <tr><td colSpan={7} className={styles.muted}>None {view === 'active' ? 'active' : ''} right now.</td></tr>}
-            </tbody>
-          </table>
-        </div>
-      </section>
     </div>
   );
 }
