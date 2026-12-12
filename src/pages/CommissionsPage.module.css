@@ -412,3 +412,13 @@ th.figured .scope { color: #00684a; }
 .badgeExpected { background: var(--color-surface-alt); color: var(--color-text-secondary); }
 .badgeMissing { background: #fee2e2; color: #b91c1c; }
 .statusMissing { color: #b91c1c; font-weight: 600; }
+
+.statementGap {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 12.5px;
+  max-width: 760px;
+}
