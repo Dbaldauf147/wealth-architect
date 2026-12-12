@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { monthForecast, monthKeyFrom, renderCommissionForecastEmail } from './commissionForecast.js';
+import { monthForecast, monthKeyFrom, paycheckActual, renderCommissionForecastEmail } from './commissionForecast.js';
 
 const d = s => { const [y, m, day] = s.split('-').map(Number); return new Date(y, m - 1, day); };
 const today = d('2026-12-10');
@@ -69,5 +69,46 @@ describe('renderCommissionForecastEmail', () => {
   it('escapes deal names', () => {
     const f = monthForecast([{ account: '<b>A&B</b>', project: '', end: '2027-06-30', months: { '2026-11': 5 }, lastPaid: '2026-11' }], '2026-12', today);
     expect(renderCommissionForecastEmail(f).html).toContain('&lt;b&gt;A&amp;B&lt;/b&gt;');
+  });
+});
+
+describe('monthForecast for a paycheck already paid', () => {
+  it('reads what the tracker recorded for that month', () => {
+    const f = monthForecast(commissions, '2026-11', today);
+    expect(f.earnedMonth).toBe('2026-10');
+    expect(f.deals.map(x => [x.company, x.amount, x.projected])).toEqual([['Prologis', 1014, false]]);
+    expect(f.total).toBe(1014);
+  });
+});
+
+describe('paycheckActual', () => {
+  const nov = monthForecast(commissions, '2026-11', today);   // payday Mon Nov 30, gone by
+  const dec = monthForecast(commissions, '2026-12', today);   // payday Thu Dec 31, ahead
+  const mid = { date: d('2026-11-14'), amount: 2663.83, base: 2663.83, commission: 0 };
+  const end = { date: d('2026-11-30'), amount: 3300, base: 2663.83, commission: 636.17 };
+
+  it('is actual once the month-end deposit is on record, with the gap to expected', () => {
+    const a = paycheckActual(nov, [mid, end], 0.6, today);
+    expect(a.status).toBe('actual');
+    expect(a.expectedTakeHome).toBe(608.4);
+    expect(a.actual).toMatchObject({ deposit: 3300, base: 2663.83, commission: 636.17 });
+    expect(a.diff).toBe(27.77);
+  });
+
+  it('is missing when payday has passed with only the mid-month deposit', () => {
+    expect(paycheckActual(nov, [mid], 0.6, today)).toMatchObject({ status: 'missing', actual: null });
+  });
+
+  it('is expected while payday is still ahead', () => {
+    expect(paycheckActual(dec, [mid, end], 0.6, today).status).toBe('expected');
+  });
+
+  it('is unknown for a payday before the earliest paycheck on record', () => {
+    const later = { date: d('2026-12-01'), amount: 2663.83, base: 2663.83, commission: 0 };
+    expect(paycheckActual(nov, [later], 0.6, today).status).toBe('unknown');
+  });
+
+  it('is unknown with no paychecks to compare against', () => {
+    expect(paycheckActual(nov, [], 0.6, today).status).toBe('unknown');
   });
 });

@@ -13,7 +13,7 @@
 
    Pure: no React, no DOM. */
 
-import { expectedPayouts, dealDisplay, monthLabel, monthEnd } from './commissions.js';
+import { expectedPayouts, payouts, dealDisplay, monthLabel, monthEnd } from './commissions.js';
 import { businessDayOnOrBefore } from './upcomingCash.js';
 
 const round2 = n => Math.round(n * 100) / 100;
@@ -34,7 +34,10 @@ export function monthKeyFrom(today = new Date(), offset = 0) {
  *          (deals biggest first; an empty month has deals [] and total 0)
  */
 export function monthForecast(commissions, payMonth, today = new Date()) {
-  const p = expectedPayouts(commissions, today).find(x => x.payMonth === payMonth) || null;
+  // A paycheck that has been and gone isn't in expectedPayouts: read it from
+  // what the tracker recorded for its month.
+  const p = expectedPayouts(commissions, today).find(x => x.payMonth === payMonth)
+    || payouts(commissions).find(x => x.payMonth === payMonth) || null;
   const [y, m] = payMonth.split('-').map(Number);
   const earned = new Date(y, m - 2, 1);
   // The month's last business day: a weekend payday moves to the Friday before.
@@ -53,6 +56,43 @@ export function monthForecast(commissions, payMonth, today = new Date()) {
     projected: sum(deals.filter(d => d.projected)),
     deals,
   };
+}
+
+/**
+ * What the month-end paycheck of a forecast's pay month actually carried.
+ *   actual    — a month-end deposit for that month is on record
+ *   expected  — its payday hasn't come yet
+ *   missing   — its payday has passed with no month-end deposit on record
+ *   unknown   — no paychecks on record that far back (or none loaded)
+ * The actual commission is the deposit less usual base salary, take-home
+ * (computeIncome().paychecks `commission`), as the Expected vs actual chart reads it.
+ * @param f          monthForecast() output
+ * @param paychecks  computeIncome().paychecks
+ * @param takeHome   share of pre-tax commission that lands, or null for 0.6
+ * @returns { status, expectedTakeHome, actual: { date, deposit, base, commission } | null, diff }
+ */
+export function paycheckActual(f, paychecks, takeHome, today = new Date()) {
+  const expectedTakeHome = round2(f.total * (takeHome ?? 0.6));
+  const ends = (paychecks || []).filter(p => {
+    const d = p.date;
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}` === f.payMonth && d.getDate() > 20;
+  });
+  if (ends.length) {
+    const actual = {
+      date: ends.reduce((a, p) => (p.date > a ? p.date : a), ends[0].date),
+      deposit: round2(ends.reduce((s, p) => s + p.amount, 0)),
+      base: round2(ends[0].base ?? ends[0].amount),
+      commission: round2(ends.reduce((s, p) => s + (p.commission || 0), 0)),
+    };
+    return { status: 'actual', expectedTakeHome, actual, diff: round2(actual.commission - expectedTakeHome) };
+  }
+  const t0 = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const payDay = new Date(`${f.payDate}T00:00:00`);
+  // Only a payday inside the deposits on record can be called missing: one
+  // before the earliest paycheck loaded is simply out of view.
+  const first = (paychecks || []).reduce((a, p) => (!a || p.date < a ? p.date : a), null);
+  const status = payDay >= t0 ? 'expected' : first && payDay >= new Date(first.getFullYear(), first.getMonth(), 1) ? 'missing' : 'unknown';
+  return { status, expectedTakeHome, actual: null, diff: null };
 }
 
 const money = n => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);

@@ -9,7 +9,7 @@ import {
   payByMonth, payByMonthSheetRows, payByMonthPaycheckRows, dealHistory, dealHistorySheetRows, monthEndBase, addMonths, gapReasonSheetRows,
   CHART_RANGES, STATUSES,
 } from '../lib/commissionSchedule';
-import { monthForecast, monthKeyFrom } from '../lib/commissionForecast';
+import { monthForecast, monthKeyFrom, paycheckActual } from '../lib/commissionForecast';
 import { downloadXlsx } from '../lib/xlsx';
 import styles from './IncomePage.module.css';
 import own from './CommissionsPage.module.css';
@@ -57,31 +57,52 @@ function useMeasuredWidth() {
   return [ref, width];
 }
 
-/* One pay month's expected commission, deal by deal, with a total — the
-   same figures api/commission-forecast emails on the 1st. The picker runs
-   from this month's paycheck out a year, as far as expectedPayouts projects. */
+/* One pay month's commission, deal by deal, with a total — the same figures
+   api/commission-forecast emails on the 1st — and what the month-end paycheck
+   actually carried: received (actual), still to come (expected), or gone by
+   with no deposit (missing). The picker runs a year back (paychecks already
+   paid, as the tracker recorded them) and a year ahead (as far as
+   expectedPayouts projects). */
+const FORECAST_BACK = 12;
 const FORECAST_AHEAD = 12;
+const PAYCHECK_STATUS = {
+  actual: { label: 'Actual', className: own.badgeActual },
+  expected: { label: 'Expected', className: own.badgeExpected },
+  missing: { label: 'Missing', className: own.badgeMissing },
+};
+const RELATIVE_TITLE = { [-1]: 'Last month’s commission', 0: 'This month’s commission', 1: 'Next month’s commission' };
 
-function MonthForecastCard({ commissions, takeHome }) {
+function MonthForecastCard({ commissions, takeHome, paychecks }) {
   const [offset, setOffset] = useState(1);
   const months = useMemo(() => {
     const now = new Date();
-    return Array.from({ length: FORECAST_AHEAD + 1 }, (_, i) => monthKeyFrom(now, i));
+    return Array.from({ length: FORECAST_BACK + FORECAST_AHEAD + 1 }, (_, i) => ({ key: monthKeyFrom(now, i - FORECAST_BACK), offset: i - FORECAST_BACK }));
   }, []);
-  const f = useMemo(() => monthForecast(commissions, months[offset], new Date()), [commissions, months, offset]);
+  const payMonth = months.find(m => m.offset === offset).key;
+  const f = useMemo(() => monthForecast(commissions, payMonth, new Date()), [commissions, payMonth]);
+  const act = useMemo(() => paycheckActual(f, paychecks, takeHome, new Date()), [f, paychecks, takeHome]);
   const rate = takeHome ?? 0.6;
-  const title = offset === 0 ? 'This month’s commission' : offset === 1 ? 'Next month’s commission' : 'Commission';
+  const badge = PAYCHECK_STATUS[act.status];
+  const payDay = dayShort(asDate(f.payDate));
   return (
     <section className={styles.card} data-testid="commissions-month-forecast">
       <div className={styles.cardHead}>
         <div>
-          <h2 className={styles.cardTitle}>{title} · {monthLabel(f.payMonth)}</h2>
+          <h2 className={styles.cardTitle}>{RELATIVE_TITLE[offset] || 'Commission'} · {monthLabel(f.payMonth)}</h2>
+          {badge && (
+            <div className={own.paycheckStatus} data-testid="month-forecast-status" data-status={act.status}>
+              <span className={`${own.badge} ${badge.className}`}>{badge.label}</span>
+              {act.status === 'actual' && <span>Month-end paycheck landed {dayShort(act.actual.date)}: {cents(act.actual.commission)} commission take-home, <span style={{ color: diffColor(act.diff) }}>{signed(act.diff)}</span> vs {cents(act.expectedTakeHome)} expected.</span>}
+              {act.status === 'expected' && <span>Month-end paycheck due {payDay}: {cents(act.expectedTakeHome)} commission take-home expected.</span>}
+              {act.status === 'missing' && <span>Payday {payDay} has passed with no month-end deposit on record; {cents(act.expectedTakeHome)} take-home was expected.</span>}
+            </div>
+          )}
         </div>
         <div className={own.monthPicker} role="group" aria-label="Pay month">
-          <button type="button" className={own.monthStep} aria-label="Previous month" disabled={offset === 0} onClick={() => setOffset(o => Math.max(0, o - 1))}>‹</button>
+          <button type="button" className={own.monthStep} aria-label="Previous month" disabled={offset === -FORECAST_BACK} onClick={() => setOffset(o => Math.max(-FORECAST_BACK, o - 1))}>‹</button>
           <select className={own.monthSelect} aria-label="Pay month" value={offset} onChange={e => setOffset(Number(e.target.value))}>
-            {months.map((key, i) => (
-              <option key={key} value={i}>{monthLabel(key)}{i === 0 ? ' (this month)' : i === 1 ? ' (next month)' : ''}</option>
+            {months.map(m => (
+              <option key={m.key} value={m.offset}>{monthLabel(m.key)}{m.offset === 0 ? ' (this month)' : m.offset === 1 ? ' (next month)' : ''}</option>
             ))}
           </select>
           <button type="button" className={own.monthStep} aria-label="Next month" disabled={offset === FORECAST_AHEAD} onClick={() => setOffset(o => Math.min(FORECAST_AHEAD, o + 1))}>›</button>
@@ -106,17 +127,33 @@ function MonthForecastCard({ commissions, takeHome }) {
                 <td className={styles.num}>{cents(d.amount * rate)}</td>
               </tr>
             ))}
-            {!f.deals.length && <tr><td colSpan={4} className={styles.muted}>The tracker expects no commission in this paycheck.</td></tr>}
+            {!f.deals.length && <tr><td colSpan={4} className={styles.muted}>The tracker {offset < 0 ? 'recorded' : 'expects'} no commission in this paycheck.</td></tr>}
           </tbody>
-          {f.deals.length > 0 && (
-            <tfoot>
+          <tfoot>
+            {f.deals.length > 0 && (
               <tr data-testid="month-forecast-total">
-                <td colSpan={2}><b>Total</b> <span className={styles.muted}>· {f.deals.length} deal{f.deals.length === 1 ? '' : 's'}</span></td>
+                <td colSpan={2}><b>Expected</b> <span className={styles.muted}>· {f.deals.length} deal{f.deals.length === 1 ? '' : 's'}</span></td>
                 <td className={styles.num}><b>{cents(f.total)}</b></td>
                 <td className={styles.num}><b>{cents(f.total * rate)}</b></td>
               </tr>
-            </tfoot>
-          )}
+            )}
+            {badge && (
+              <tr data-testid="month-forecast-actual">
+                <td colSpan={2}>
+                  <b>Actual</b>{' '}
+                  <span className={styles.muted}>
+                    · {act.actual ? `${cents(act.actual.deposit)} month-end deposit − ${cents(act.actual.base)} base` : act.status === 'missing' ? 'no month-end deposit on record' : `not paid yet, due ${payDay}`}
+                  </span>
+                </td>
+                <td className={styles.num}><span className={styles.muted}>—</span></td>
+                <td className={styles.num}>
+                  {act.actual
+                    ? <><b>{cents(act.actual.commission)}</b> <span style={{ color: diffColor(act.diff) }}>({signed(act.diff)})</span></>
+                    : act.status === 'missing' ? <span className={own.statusMissing}>Missing</span> : <span className={own.statusExpected}>Expected</span>}
+                </td>
+              </tr>
+            )}
+          </tfoot>
         </table>
       </div>
     </section>
@@ -1067,7 +1104,7 @@ export function CommissionsPage() {
 
   return (
     <div className={styles.page}>
-      <MonthForecastCard commissions={commissions} takeHome={pay.takeHome} />
+      <MonthForecastCard commissions={commissions} takeHome={pay.takeHome} paychecks={pay.paychecks} />
       {pay.schedule.length > 0 && <PayScheduleCard schedule={pay.schedule} takeHome={pay.takeHome} />}
       <CommissionChartCard commissions={commissions} takeHome={pay.takeHome} paychecks={pay.paychecks} base={pay.base} />
 
