@@ -30,7 +30,10 @@ export function monthKeyFrom(today = new Date(), offset = 0) {
  * @param commissions  parseCommissionRows() output
  * @param payMonth     "YYYY-MM" of the paycheck
  * @returns { payMonth, payDate (YYYY-MM-DD), earnedMonth, total, recorded, projected,
- *            deals: [{ account, project, company, scope, label, amount, projected }] }
+ *            deals: [{ account, project, company, scope, label, amount, projected,
+ *                      expected, actual, diff, status: 'actual'|'expected'|'missing' }] }
+ *          amount is actual where the tracker has it, else expected; expected is
+ *          null for a deal with no earlier month to project from.
  *          (deals biggest first; an empty month has deals [] and total 0)
  */
 export function monthForecast(commissions, payMonth, today = new Date()) {
@@ -42,15 +45,35 @@ export function monthForecast(commissions, payMonth, today = new Date()) {
   const earned = new Date(y, m - 2, 1);
   // The month's last business day: a weekend payday moves to the Friday before.
   const pay = businessDayOnOrBefore(monthEnd(payMonth));
+  const earnedMonth = p ? p.earnedMonth : `${earned.getFullYear()}-${pad(earned.getMonth() + 1)}`;
+  const payDate = `${pay.getFullYear()}-${pad(pay.getMonth() + 1)}-${pad(pay.getDate())}`;
+  const t0 = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const paydayPassed = new Date(`${payDate}T00:00:00`) < t0;
   const deals = (p ? p.rows : []).map(r => {
     const { company, scope, label } = dealDisplay(r);
-    return { account: r.account, project: r.project, company, scope, label, amount: round2(r.amount), projected: !!r.projected };
+    const amount = round2(r.amount);
+    const projected = !!r.projected;
+    // Expected = what the projection said: the deal's last recorded month
+    // before this one, carried forward. Actual = what the tracker recorded
+    // for this month. A projected deal has no actual yet.
+    const c = (commissions || []).find(x => x.account === r.account && x.project === r.project
+      && (projected || x.months?.[earnedMonth] != null));
+    const prior = c ? Object.keys(c.months || {}).filter(k => k < earnedMonth).sort().pop() : null;
+    const expected = projected ? amount : prior ? round2(c.months[prior]) : null;
+    const actual = projected ? null : amount;
+    return {
+      account: r.account, project: r.project, company, scope, label, amount, projected,
+      expected, actual, diff: actual != null && expected != null ? round2(actual - expected) : null,
+      // actual: the tracker has this month's figure · expected: not yet, payday ahead
+      // · missing: payday has passed and the tracker still has no figure
+      status: !projected ? 'actual' : paydayPassed ? 'missing' : 'expected',
+    };
   }).sort((a, b) => b.amount - a.amount || a.label.localeCompare(b.label));
   const sum = list => round2(list.reduce((s, d) => s + d.amount, 0));
   return {
     payMonth,
-    payDate: `${pay.getFullYear()}-${pad(pay.getMonth() + 1)}-${pad(pay.getDate())}`,
-    earnedMonth: p ? p.earnedMonth : `${earned.getFullYear()}-${pad(earned.getMonth() + 1)}`,
+    payDate,
+    earnedMonth,
     total: sum(deals),
     recorded: sum(deals.filter(d => !d.projected)),
     projected: sum(deals.filter(d => d.projected)),

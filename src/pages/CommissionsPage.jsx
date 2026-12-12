@@ -70,6 +70,11 @@ const PAYCHECK_STATUS = {
   expected: { label: 'Expected', className: own.badgeExpected },
   missing: { label: 'Missing', className: own.badgeMissing },
 };
+const DEAL_STATUS_HINT = {
+  actual: 'Figured out: the tracker has this month’s amount',
+  expected: 'Not in the tracker yet: carried forward from its last recorded month',
+  missing: 'Payday has passed and the tracker still has no amount for this month',
+};
 const RELATIVE_TITLE = { [-1]: 'Last month’s commission', 0: 'This month’s commission', 1: 'Next month’s commission' };
 
 function MonthForecastCard({ commissions, takeHome, paychecks }) {
@@ -83,6 +88,15 @@ function MonthForecastCard({ commissions, takeHome, paychecks }) {
   const act = useMemo(() => paycheckActual(f, paychecks, takeHome, new Date()), [f, paychecks, takeHome]);
   const rate = takeHome ?? 0.6;
   const badge = PAYCHECK_STATUS[act.status];
+  const dealCounts = { actual: 0, expected: 0, missing: 0 };
+  for (const d of f.deals) dealCounts[d.status] += 1;
+  const compared = f.deals.filter(d => d.diff != null);
+  const dealTotals = {
+    expected: f.deals.reduce((t, d) => t + (d.expected ?? 0), 0),
+    actual: f.deals.reduce((t, d) => t + (d.actual ?? 0), 0),
+    compared: compared.length,
+    diff: compared.reduce((t, d) => t + d.diff, 0),
+  };
   const payDay = dayShort(asDate(f.payDate));
   return (
     <section className={styles.card} data-testid="commissions-month-forecast">
@@ -113,39 +127,48 @@ function MonthForecastCard({ commissions, takeHome, paychecks }) {
           <thead>
             <tr>
               <th>Deal</th>
-              <th>Source</th>
-              <th className={styles.num}>Commission (pre-tax)</th>
+              <th>Status</th>
+              <th className={styles.num}>Expected (pre-tax)</th>
+              <th className={styles.num}>Actual (pre-tax)</th>
+              <th className={styles.num}>Difference</th>
               <th className={styles.num}>Est. take-home</th>
             </tr>
           </thead>
           <tbody>
             {f.deals.map((d, i) => (
-              <tr key={`${d.account}|${d.project}|${i}`}>
+              <tr key={`${d.account}|${d.project}|${i}`} data-status={d.status}>
                 <td>{d.company}{d.scope && <span className={styles.muted}> · {d.scope}</span>}</td>
-                <td className={styles.muted}>{d.projected ? 'Projected' : 'Recorded'}</td>
-                <td className={styles.num}>{cents(d.amount)}</td>
+                <td><span className={`${own.badge} ${PAYCHECK_STATUS[d.status].className}`} title={DEAL_STATUS_HINT[d.status]}>{PAYCHECK_STATUS[d.status].label}</span></td>
+                <td className={styles.num}>{d.expected != null ? cents(d.expected) : <span className={styles.muted} title="New this month: no earlier month to project from">—</span>}</td>
+                <td className={styles.num}>{d.actual != null ? cents(d.actual) : <span className={styles.muted}>—</span>}</td>
+                <td className={styles.num}>{d.diff != null ? <span style={{ color: diffColor(d.diff) }}>{signed(d.diff)}</span> : <span className={styles.muted}>—</span>}</td>
                 <td className={styles.num}>{cents(d.amount * rate)}</td>
               </tr>
             ))}
-            {!f.deals.length && <tr><td colSpan={4} className={styles.muted}>The tracker {offset < 0 ? 'recorded' : 'expects'} no commission in this paycheck.</td></tr>}
+            {!f.deals.length && <tr><td colSpan={6} className={styles.muted}>The tracker {offset < 0 ? 'recorded' : 'expects'} no commission in this paycheck.</td></tr>}
           </tbody>
           <tfoot>
             {f.deals.length > 0 && (
               <tr data-testid="month-forecast-total">
-                <td colSpan={2}><b>Expected</b> <span className={styles.muted}>· {f.deals.length} deal{f.deals.length === 1 ? '' : 's'}</span></td>
-                <td className={styles.num}><b>{cents(f.total)}</b></td>
+                <td colSpan={2}>
+                  <b>Total</b>{' '}
+                  <span className={styles.muted}>· {f.deals.length} deal{f.deals.length === 1 ? '' : 's'}{dealCounts.actual ? `, ${dealCounts.actual} actual` : ''}{dealCounts.expected ? `, ${dealCounts.expected} expected` : ''}{dealCounts.missing ? `, ${dealCounts.missing} missing` : ''}</span>
+                </td>
+                <td className={styles.num}><b>{cents(dealTotals.expected)}</b></td>
+                <td className={styles.num}><b>{dealCounts.actual ? cents(dealTotals.actual) : '—'}</b></td>
+                <td className={styles.num} title={`Across the ${dealTotals.compared} deal${dealTotals.compared === 1 ? '' : 's'} with both an expected and an actual figure`}>{dealTotals.compared ? <span style={{ color: diffColor(dealTotals.diff) }}>{signed(dealTotals.diff)}</span> : <span className={styles.muted}>—</span>}</td>
                 <td className={styles.num}><b>{cents(f.total * rate)}</b></td>
               </tr>
             )}
             {badge && (
               <tr data-testid="month-forecast-actual">
                 <td colSpan={2}>
-                  <b>Actual</b>{' '}
+                  <b>Paycheck</b>{' '}
                   <span className={styles.muted}>
                     · {act.actual ? `${cents(act.actual.deposit)} month-end deposit − ${cents(act.actual.base)} base` : act.status === 'missing' ? 'no month-end deposit on record' : `not paid yet, due ${payDay}`}
                   </span>
                 </td>
-                <td className={styles.num}><span className={styles.muted}>—</span></td>
+                <td colSpan={3} />
                 <td className={styles.num}>
                   {act.actual
                     ? <><b>{cents(act.actual.commission)}</b> <span style={{ color: diffColor(act.diff) }}>({signed(act.diff)})</span></>
