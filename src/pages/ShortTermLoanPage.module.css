@@ -345,6 +345,13 @@
   gap: 12px;
   align-items: end;
 }
+.marginFormGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 2fr auto;
+  gap: 12px;
+  align-items: end;
+  margin-top: 10px;
+}
 .typeChip {
   display: inline-flex;
   align-items: center;
@@ -362,10 +369,10 @@
 .typeChipPayment .material-symbols-outlined { color: #1baf7a; }
 
 @media (max-width: 900px) {
-  .ledgerFormGrid { grid-template-columns: 1fr 1fr; }
+  .ledgerFormGrid, .marginFormGrid { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 560px) {
-  .ledgerFormGrid { grid-template-columns: 1fr; }
+  .ledgerFormGrid, .marginFormGrid { grid-template-columns: 1fr; }
 }
 
 /* ── Note bar ── */

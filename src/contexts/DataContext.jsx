@@ -18,6 +18,7 @@ import { normalizeSpendPrefs, mergeSpendPrefs, spendPrefsFromLegacy } from '../l
 import { SEED_PROMOS } from '../lib/cardPromos';
 import { keepRentDismissals } from '../lib/rentDuplicates';
 import { paymentFromTransaction, mergeLoan, withBalanceEntry } from '../lib/loanInterest';
+import { withMarginEntry } from '../lib/loanMargin';
 import { mergePromos, mergeTrades } from '../lib/syncMerge';
 import {
   normalizeExpenses as normalizeSplitwiseExpenses,
@@ -1998,6 +1999,18 @@ export function DataProvider({ children }) {
     });
   }, []);
 
+  // Robinhood margin left on a date, typed in by hand (lib/loanMargin):
+  // replaces any reading for that date; amount null removes it.
+  const recordLoanMargin = useCallback(({ date, amount, note } = {}) => {
+    if (!date) return;
+    setShortTermLoan(prev => {
+      if (!prev) return prev;
+      const next = { ...prev, margin: withMarginEntry(prev.margin, { date, amount, note }), updatedAt: new Date().toISOString() };
+      saveShortTermLoan(next);
+      return next;
+    });
+  }, []);
+
   // The loan ledger: new loans taken out and payments toward the balance
   // (see loanLedger in lib/loanInterest). Interest stays in `payments`.
   const addLoanLedgerEntry = useCallback(({ date, type, amount, label, note } = {}) => {
@@ -2713,6 +2726,7 @@ export function DataProvider({ children }) {
     addLoanPayment,
     removeLoanPayment,
     recordLoanBalance,
+    recordLoanMargin,
     addLoanLedgerEntry,
     removeLoanLedgerEntry,
     tagLoanTransactions,
@@ -2796,6 +2810,7 @@ export function DataProvider({ children }) {
     addLoanPayment,
     removeLoanPayment,
     recordLoanBalance,
+    recordLoanMargin,
     addLoanLedgerEntry,
     removeLoanLedgerEntry,
     tagLoanTransactions,

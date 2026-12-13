@@ -3,6 +3,7 @@ import { useData, useDataActions } from '../contexts/DataContext';
 import { loanInterestQueue, impliedBalances, withLinkedTransactions } from '../lib/loanInterest';
 import { LoanBalance } from './LoanBalance';
 import { LoanLedger } from './LoanLedger';
+import { LoanMargin } from './LoanMargin';
 import styles from './ShortTermLoanPage.module.css';
 
 // Currency with cents — interest amounts are small, so cents matter.
@@ -46,14 +47,14 @@ function dailyInterestOf(loan) {
 
 export function ShortTermLoanPage() {
   const { shortTermLoan, transactions, privacyMode } = useData();
-  const { saveLoanDetails, clearLoan, addLoanPayment, removeLoanPayment, recordLoanBalance, addLoanLedgerEntry, removeLoanLedgerEntry, tagLoanTransactions, setLoanTransactionsIgnored } = useDataActions();
+  const { saveLoanDetails, clearLoan, addLoanPayment, removeLoanPayment, recordLoanBalance, recordLoanMargin, addLoanLedgerEntry, removeLoanLedgerEntry, tagLoanTransactions, setLoanTransactionsIgnored } = useDataActions();
 
   // Transactions subcategorized "Loan Taken" / "Loan Payment" join the
   // ledger on their own, so every figure on the page counts them.
   const loan = useMemo(() => withLinkedTransactions(shortTermLoan || null, transactions), [shortTermLoan, transactions]);
   const [editing, setEditing] = useState(false);
   const [tab, setTab] = useState(() => {
-    try { return localStorage.getItem('loanPageTab') === 'ledger' ? 'ledger' : 'overview'; } catch { return 'overview'; }
+    try { const t = localStorage.getItem('loanPageTab'); return t === 'ledger' || t === 'margin' ? t : 'overview'; } catch { return 'overview'; }
   });
   const pickTab = id => {
     setTab(id);
@@ -226,6 +227,7 @@ export function ShortTermLoanPage() {
         {[
           { id: 'overview', label: 'Overview', icon: 'monitoring' },
           { id: 'ledger', label: 'Loans & payments', icon: 'receipt_long' },
+          { id: 'margin', label: 'Margin', icon: 'account_balance' },
         ].map(t => (
           <button key={t.id} type="button" role="tab" aria-selected={tab === t.id}
             className={`${styles.tab} ${tab === t.id ? styles.tabActive : ''}`} onClick={() => pickTab(t.id)}>
@@ -235,7 +237,9 @@ export function ShortTermLoanPage() {
         ))}
       </div>
 
-      {tab === 'ledger' ? (
+      {tab === 'margin' ? (
+        <LoanMargin loan={loan} readOnly={privacyMode} onRecord={recordLoanMargin} />
+      ) : tab === 'ledger' ? (
         <LoanLedger loan={loan} transactions={transactions} readOnly={privacyMode} onAdd={addLoanLedgerEntry} onRemove={removeLoanLedgerEntry} onUnlink={setLoanTransactionsIgnored} onEditLoan={openEditor} />
       ) : (<>
       {/* Headline: daily interest */}

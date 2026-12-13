@@ -8,6 +8,8 @@
    is ignored by id on the loan, so it stops being offered. Both live on the
    loan object, which already syncs across devices as one unit. */
 
+import { mergeMargin } from './loanMargin.js';
+
 /** Stable key for a transaction: its sheet ID, or the same fallback the rest
  *  of the app uses when a row has none. */
 export function txnKey(t) {
@@ -124,6 +126,9 @@ export function mergeLoan(local, remote) {
   if (ledger.size) out.ledger = [...ledger.values()];
   if (balances.size) out.balanceHistory = [...balances.values()].sort((x, y) => x.date.localeCompare(y.date));
   if (ignored.length || newer.ignoredTransactionIds || older.ignoredTransactionIds) out.ignoredTransactionIds = ignored;
+  // Margin readings typed in on either side are kept, the newer side winning a date.
+  const margin = mergeMargin(older.margin, newer.margin);
+  if (margin.length) out.margin = margin;
   return out;
 }
 

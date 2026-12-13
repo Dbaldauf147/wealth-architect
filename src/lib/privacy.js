@@ -251,6 +251,7 @@ export function scrambleLoan(loan, s) {
     note: '',
     principal: s.money(loan.principal),
     payments: (loan.payments || []).map(p => ({ ...p, amount: s.money(p.amount), note: '' })),
+    margin: (loan.margin || []).map(e => ({ ...e, amount: s.money(e.amount), note: '' })),
   };
 }
 
