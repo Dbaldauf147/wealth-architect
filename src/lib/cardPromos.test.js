@@ -208,12 +208,41 @@ describe('summarizeCardPromos', () => {
     expect(s.remaining).toBe(0);
   });
 
-  it('ranks by what is still unclaimed and caps the list', () => {
-    const many = [travelPromo, lyftPromo, manualPromo];
-    const s = summarizeCardPromos({ promos: many, transactions: [], asOf: NOW, limit: 2 });
-    expect(s.items.map(i => i.id)).toEqual(['manual', 'travel']);
-    expect(s.moreCount).toBe(1);
-    expect(s.count).toBe(3);
+  it('puts what isn\'t used yet first, each group by when it expires, and caps the list', () => {
+    // Aug 25: Lyft (monthly) expires Aug 31; the annual ones Dec 31, the
+    // bigger amount left first on a tie. Travel is marked done, so it goes last.
+    const done = { ...travelPromo, completedAt: '2026-08-01' };
+    const s = summarizeCardPromos({ promos: [done, lyftPromo, manualPromo], transactions: [], asOf: NOW });
+    expect(s.items.map(i => [i.id, i.done, i.expires])).toEqual([
+      ['lyft', false, '2026-08-31'],
+      ['manual', false, '2026-12-31'],
+      ['travel', true, '2026-12-31'],
+    ]);
+    expect(s.nextExpiringId).toBe('lyft');
+    expect(s.nextExpiringIds).toEqual(['lyft']);
+    const capped = summarizeCardPromos({ promos: [done, lyftPromo, manualPromo], transactions: [], asOf: NOW, limit: 2 });
+    expect(capped.items.map(i => i.id)).toEqual(['lyft', 'manual']);
+    expect(capped.moreCount).toBe(1);
+    expect(capped.count).toBe(3);
+  });
+
+  it('a one-time benefit expires on the date set by hand, or never', () => {
+    const ge = { id: 'ge', name: 'Global Entry', value: 120, period: 'one-time', renewsOn: '2027-03-01' };
+    const pp = { id: 'pp', name: 'Some perk', value: 50, period: 'one-time' };
+    const s = summarizeCardPromos({ promos: [pp, ge], transactions: [], asOf: NOW });
+    expect(s.items.map(i => [i.id, i.expires])).toEqual([['ge', '2027-03-01'], ['pp', null]]);
+    expect(s.nextExpiringId).toBe('ge');
+  });
+
+  it('flags every unused benefit that shares the soonest expiry', () => {
+    const s = summarizeCardPromos({ promos: [travelPromo, manualPromo], transactions: [], asOf: NOW });
+    expect(s.nextExpiringIds.sort()).toEqual(['manual', 'travel']);
+  });
+
+  it('a benefit used up by charges counts as used', () => {
+    const lots = [{ date: '2026-02-01', subcategory: 'Travel Credit', amount: -500 }];
+    const s = summarizeCardPromos({ promos: [travelPromo, lyftPromo], transactions: lots, asOf: NOW });
+    expect(s.items.map(i => [i.id, i.done])).toEqual([['lyft', false], ['travel', true]]);
   });
 
   it('totals value and remaining across every promo', () => {
