@@ -19,6 +19,7 @@
    Pure: no React, no DOM. */
 
 import { payerKey, payerName, cadenceOf } from './income.js';
+import { parseTxnDate } from './monthFor.js';
 
 const DAY = 86400000;
 const DEFAULT_INCOME = ['paycheck', 'income', 'tax refund/payment'];
@@ -111,8 +112,10 @@ export function detectPaychecks({ transactions, incomeCategories, today = new Da
     const amount = Number(t.amount);
     if (!(amount >= MIN_PAYCHECK) || !t.date) continue;
     if (!incomeSet.has(String(t.category || '').toLowerCase())) continue;
-    const date = new Date(t.date);
-    if (isNaN(date) || date < since || date > today) continue;
+    // A bare 2026-12-01 is a local day, not UTC midnight (Nov 30 in US time).
+    const raw = parseTxnDate(t.date);
+    const date = raw && startOfDay(raw);
+    if (!date || date < startOfDay(since) || date > today) continue;
     const k = payerKey(t.description);
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push({ date: startOfDay(date), amount, description: t.description, account: t.account });
@@ -198,8 +201,10 @@ export function detectCashBills({ transactions, isCashAccount, today = new Date(
     if (!(amount < 0) || !t.date) continue;
     if (MOVING.has(String(t.category || '').toLowerCase())) continue;
     if (!isCashAccount(t)) continue;
-    const date = new Date(t.date);
-    if (isNaN(date) || date < since || date > today) continue;
+    // A bare 2026-12-01 is a local day, not UTC midnight (Nov 30 in US time).
+    const raw = parseTxnDate(t.date);
+    const date = raw && startOfDay(raw);
+    if (!date || date < startOfDay(since) || date > today) continue;
     const k = payerKey(t.description);
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push({ date: startOfDay(date), amount: -amount, description: t.description, category: t.category });
