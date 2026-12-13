@@ -265,3 +265,24 @@ describe('section order', () => {
     expect(normalizeEmailSections(null).map(s => s.id).slice(0, 2)).toEqual(['spendCharts', 'monthProjection']);
   });
 });
+
+describe('Top Categories — Uncategorized', () => {
+  const cat = (name, amount, transactions) => ({ name, amount, pct: 50, ...(transactions ? { transactions } : {}) });
+  const txn = (i, amount) => ({ date: '2026-08-2' + (i % 7), description: `Mystery charge ${i}`, account: 'Chase', amount });
+
+  it('lists the transactions under the Uncategorized row, not under the others', () => {
+    const html = render('topCategories', { topCategories: [cat('Uncategorized', 177.37, [txn(1, -120), txn(2, -57.37)]), cat('Groceries', 65.92)] });
+    expect(html.match(/data-uncategorized-txns/g)).toHaveLength(1);
+    expect(html.indexOf('Mystery charge 1')).toBeGreaterThan(html.indexOf('Uncategorized'));
+    expect(html.indexOf('Mystery charge 2')).toBeLessThan(html.indexOf('Groceries'));
+    expect(html).toContain('$57.37');
+  });
+
+  it('shows ten and counts the rest', () => {
+    const many = Array.from({ length: 13 }, (_, i) => txn(i, -(20 - i)));
+    const html = render('topCategories', { topCategories: [cat('Uncategorized', 200, many)] });
+    expect(html).toContain('Mystery charge 9');
+    expect(html).not.toContain('Mystery charge 10');
+    expect(html).toContain('…and 3 more.');
+  });
+});
