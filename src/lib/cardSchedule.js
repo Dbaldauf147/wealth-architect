@@ -30,6 +30,7 @@
 import { paymentsOf, chargesOf, reconcilePayments } from './paymentReconcile.js';
 import { resolveCloseDay } from './statementWindows.js';
 import { cyclePaidBy } from './closeDates.js';
+import { score, statementTrials, medianTrials } from './forecastConfidence.js';
 
 function addDays(d, n) {
   const out = new Date(d);
@@ -200,7 +201,7 @@ const PACE_DAYS = 90;
    the charges on it so far, plus the rest of the cycle at the card's recent
    daily pace. Null when that statement hasn't opened yet, or there's no window
    to place it in — the usual bill stands in then. */
-function projectFollowingBill({ entry, txs, asOf, closeDay }) {
+function projectFollowingBill({ entry, spend, asOf, closeDay }) {
   if (!entry.nextPaymentDate) return null;
   const date = paymentAfter(entry, entry.nextPaymentDate);
   let open = null; // exclusive
@@ -219,10 +220,6 @@ function projectFollowingBill({ entry, txs, asOf, closeDay }) {
   if (!open || !close || asOf <= open) return null;
 
   const asOfMid = new Date(asOf.getFullYear(), asOf.getMonth(), asOf.getDate());
-  const spend = txs
-    .filter(t => !isCreditCardPayment(t))
-    .map(t => ({ ...t, _date: parseDate(t.date) }))
-    .filter(t => t._date);
   const charges = spend
     .filter(t => t._date > open && t._date <= close && t._date <= asOf)
     .sort((a, b) => b._date - a._date);
@@ -252,6 +249,22 @@ function projectFollowingBill({ entry, txs, asOf, closeDay }) {
     date, statementFrom: addDays(open, 1), statementClose: close, closed: daysLeft === 0,
     charges, soFar, rest, amount: round2(soFar + rest), pace: round2(pace), daysLeft, paceFrom,
   };
+}
+
+/** Each past payment with the statement it paid: by the closing day when
+ *  there is one, else the gap between the two payments before it (the same
+ *  stand-in the schedule uses). */
+function pastStatements(payments, closeDay) {
+  const out = [];
+  payments.forEach((p, k) => {
+    if (closeDay) {
+      const c = cyclePaidBy(p.date, closeDay);
+      out.push({ open: addDays(c.openDate, -1), close: c.closeDate, amount: p.amount });
+    } else if (k >= 2) {
+      out.push({ open: payments[k - 2].date, close: payments[k - 1].date, amount: p.amount });
+    }
+  });
+  return out;
 }
 
 /** The payments after the next one, through `until`: the same recurrence
@@ -462,7 +475,28 @@ export function buildCardSchedule({ cards, transactions, asOf = new Date(), clos
       windowSource,
       close,
     };
-    entry.following = projectFollowingBill({ entry, txs, asOf, closeDay: windowSource === 'closeDay' ? close.day : null });
+    const closeDay = windowSource === 'closeDay' ? close.day : null;
+    const spend = txs
+      .filter(t => !isCreditCardPayment(t))
+      .map(t => ({ ...t, _date: parseDate(t.date) }))
+      .filter(t => t._date);
+    entry.following = projectFollowingBill({ entry, spend, asOf, closeDay });
+
+    /* How far to trust each projection: the same method replayed on this
+       card's past statements (lib/forecastConfidence). The next bill is the
+       charges on its statement so far — once that's closed, how often a
+       statement's charges came to what was paid. */
+    const past = pastStatements(payments, closeDay);
+    const elapsedFrom = open => Math.max(0, Math.round((asOfMid - open) / DAY_MS));
+    entry.nextConfidence = statementOpen
+      ? score(statementTrials({ statements: past, spend, elapsed: statementClosed ? Infinity : elapsedFrom(statementOpen), usePace: false }))
+      : null;
+    if (entry.following) {
+      entry.following.confidence = score(statementTrials({
+        statements: past, spend, elapsed: elapsedFrom(addDays(entry.following.statementFrom, -1)), usePace: true,
+      }));
+    }
+    entry.typicalConfidence = score(medianTrials(payments.map(p => p.amount)));
     return entry;
   });
 }

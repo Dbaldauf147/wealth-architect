@@ -169,3 +169,31 @@
   color: var(--color-text-tertiary);
   font-size: 13px;
 }
+
+/* How far to trust the figure (lib/forecastConfidence). */
+.confidence {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 8px;
+  font-size: 12.5px;
+}
+
+.confidencePill {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.toneHigh { background: rgba(21, 128, 61, 0.12); color: #15803d; }
+.toneMid { background: rgba(217, 119, 6, 0.14); color: #b45309; }
+.toneLow { background: rgba(208, 59, 59, 0.12); color: #b91c1c; }
+.toneNone { background: var(--color-surface-alt); color: var(--color-text-secondary); }
+
+.confidenceText {
+  color: var(--color-text-secondary);
+}

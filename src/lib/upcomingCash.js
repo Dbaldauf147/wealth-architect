@@ -20,6 +20,7 @@
 
 import { payerKey, payerName, cadenceOf } from './income.js';
 import { postedDate } from './monthFor.js';
+import { score, medianTrials } from './forecastConfidence.js';
 
 const DAY = 86400000;
 const DEFAULT_INCOME = ['paycheck', 'income', 'tax refund/payment'];
@@ -155,6 +156,8 @@ export function detectPaychecks({ transactions, incomeCategories, today = new Da
           label: lastDay ? 'end of month' : day <= 20 ? 'mid-month' : `the ${day}th`,
           day, lastDay,
           ...readAmounts(h),
+          // The usual amount (middle of the last three) replayed on this deposit's history.
+          confidence: score(medianTrials(h.map(r => r.amount))),
           last: h[h.length - 1],
         });
       }
@@ -163,7 +166,7 @@ export function detectPaychecks({ transactions, incomeCategories, today = new Da
       // Fixed-interval pay (weekly / every two weeks / quarterly): one slot.
       out.push({
         payer: name, account, cadence: cadence.label, everyDays: cadence.days, rows,
-        slots: [{ label: cadence.label, ...readAmounts(rows), last: rows[rows.length - 1] }],
+        slots: [{ label: cadence.label, ...readAmounts(rows), confidence: score(medianTrials(rows.map(r => r.amount))), last: rows[rows.length - 1] }],
       });
     }
   }
