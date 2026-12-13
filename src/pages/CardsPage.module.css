@@ -1021,3 +1021,18 @@
 .matrixTable th.summaryNum {
   text-align: right;
 }
+
+/* Confidence in a card's figure. Colour backs up the number, never replaces it. */
+.confTag {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: help;
+}
+
+.confHigh { background: #dcfce7; color: #166534; }
+.confMid { background: #fef3c7; color: #92400e; }
+.confLow { background: #fee2e2; color: #991b1b; }

@@ -2,6 +2,7 @@ import { Fragment, useCallback, useMemo, useState } from 'react';
 import { useData, useDataActions } from '../contexts/DataContext';
 import { buildCardSchedule, projectLaterPayments } from '../lib/cardSchedule';
 import { detectRent, projectRent, rentDetail } from '../lib/rentCalendar';
+import { ACTUAL, BAND, blendConfidence } from '../lib/forecastConfidence';
 import { detectPaychecks, projectPaychecks, paycheckDetail } from '../lib/upcomingCash';
 import { payerKey } from '../lib/income';
 import { postedDate } from '../lib/monthFor';
@@ -882,7 +883,7 @@ export function CardsPage() {
         if (!p.date || p.date.getTime() > todayMid.getTime()) continue;
         const cell = cellIndex.get(cellKey(p.date));
         if (cell) cell.payments.push({
-          card: s.card, color: s.color, amount: p.amount, actual: true,
+          card: s.card, color: s.color, amount: p.amount, actual: true, confidence: ACTUAL,
           breakdown: () => cardPaidBreakdown({ card: s.card, label: displayName(s.card), date: p.date, amount: p.amount, history: paymentHistory }),
         });
       }
@@ -890,7 +891,7 @@ export function CardsPage() {
       if (s.nextPaymentDate) {
         const cell = cellIndex.get(cellKey(s.nextPaymentDate));
         if (cell) cell.payments.push({
-          card: s.card, color: s.color, amount: s.estimatedNextAmount, actual: false,
+          card: s.card, color: s.color, amount: s.estimatedNextAmount, actual: false, confidence: s.nextConfidence,
           breakdown: () => cardNextBreakdown({ entry: s, label: displayName(s.card) }),
         });
       }
@@ -903,12 +904,12 @@ export function CardsPage() {
         // rest at the recent pace. Past it, the card's usual bill.
         if (p.following) {
           cell.payments.push({
-            card: s.card, color: s.color, amount: p.amount, actual: false, following: s.following,
+            card: s.card, color: s.color, amount: p.amount, actual: false, following: s.following, confidence: s.following.confidence,
             breakdown: () => cardFollowingBreakdown({ entry: s, label: displayName(s.card) }),
           });
         } else {
           cell.payments.push({
-            card: s.card, color: s.color, amount: p.amount, actual: false, typical: true,
+            card: s.card, color: s.color, amount: p.amount, actual: false, typical: true, confidence: s.typicalConfidence,
             breakdown: () => cardTypicalBreakdown({ entry: s, label: displayName(s.card), date: p.date, amount: p.amount }),
           });
         }
@@ -2080,6 +2081,26 @@ export function CardsPage() {
   );
 }
 
+/* How far to trust a card's figure: each bill's confidence (the same
+   estimate replayed on that card's past statements — lib/forecastConfidence),
+   weighted by its amount; a bill already paid counts as certain. */
+function ConfidenceTag({ items }) {
+  const b = blendConfidence(items);
+  if (!b) return null;
+  const tone = b.pct >= 75 ? 'High' : b.pct >= 50 ? 'Mid' : 'Low';
+  const parts = items.filter(i => !i.actual).map(i => (i.confidence ? `${fmt(i.amount)}: ${i.confidence.pct}% (${i.confidence.hits} of ${i.confidence.n} past bills within ${Math.round(BAND * 100)}%)` : `${fmt(i.amount)}: not enough history to score`));
+  const title = [
+    `${b.pct}% confidence${b.unscored ? ` in the ${fmt(b.scoredAmount)} that can be scored` : ''}, weighted by amount.`,
+    items.some(i => i.actual) ? 'Bills already paid count as 100%.' : null,
+    ...parts,
+  ].filter(Boolean).join('\n');
+  return (
+    <div className={`${styles.confTag} ${styles[`conf${tone}`]}`} title={title} data-testid="card-confidence">
+      {b.pct}% confidence{b.unscored ? '*' : ''}
+    </div>
+  );
+}
+
 /* A detail table's title that opens and closes it. */
 function SectionToggle({ title, open, onToggle, testid }) {
   return (
@@ -2104,8 +2125,9 @@ function CashSummary({ months, span, setSpan, displayName, hasRent }) {
     for (const c of cells) {
       for (const p of c.paychecks) add(income, p);
       for (const p of c.payments) {
-        if (!cards.has(p.card)) cards.set(p.card, { color: p.color, done: 0, due: 0 });
+        if (!cards.has(p.card)) cards.set(p.card, { color: p.color, done: 0, due: 0, items: [] });
         add(cards.get(p.card), p);
+        cards.get(p.card).items.push(p);
       }
       for (const r of c.rent) {
         add(rent, { actual: r.actual, amount: r.net });
@@ -2120,10 +2142,11 @@ function CashSummary({ months, span, setSpan, displayName, hasRent }) {
   const cardNames = [...new Set(sums.flatMap(x => [...x.cards.keys()]))];
   const total = key => sums.reduce((s, x) => s + key(x), 0);
   const both = span > 1;
-  const cell = (v, due) => (
+  const cell = (v, due, items) => (
     <td className={styles.summaryNum}>
       {fmt(v)}
       {due > 0.5 && <div className={styles.summaryDue}>{fmt(due)} to come</div>}
+      {items?.length > 0 && <ConfidenceTag items={items} />}
     </td>
   );
   const left = total(x => x.left);
@@ -2134,7 +2157,7 @@ function CashSummary({ months, span, setSpan, displayName, hasRent }) {
         <div>
           <div className={styles.matrixTitle} style={{ padding: 0 }}>Income vs. card bills &amp; rent</div>
           <div className={styles.summaryHint}>
-            Paychecks against what leaves for card bills{hasRent ? ' and net rent (rent paid − rent received)' : ''}, by the day the money moves. Includes what’s still expected, as on the calendar.
+            Paychecks against what leaves for card bills{hasRent ? ' and net rent (rent paid − rent received)' : ''}, by the day the money moves. Includes what’s still expected, as on the calendar. A card’s confidence is how often the same estimate came within {Math.round(BAND * 100)}% of the actual bill on its past statements; hover for each bill.
           </div>
         </div>
         <div className={styles.summarySpan} role="group" aria-label="Months shown">
@@ -2162,8 +2185,8 @@ function CashSummary({ months, span, setSpan, displayName, hasRent }) {
           {cardNames.map(name => (
             <tr key={name}>
               <td><span className={styles.summaryDot} style={{ background: sums.find(x => x.cards.has(name)).cards.get(name).color }} />{displayName(name)}</td>
-              {sums.map(x => { const c = x.cards.get(name); return <Fragment key={x.label}>{cell(c ? c.done + c.due : 0, c ? c.due : 0)}</Fragment>; })}
-              {both && cell(total(x => { const c = x.cards.get(name); return c ? c.done + c.due : 0; }), total(x => x.cards.get(name)?.due || 0))}
+              {sums.map(x => { const c = x.cards.get(name); return <Fragment key={x.label}>{cell(c ? c.done + c.due : 0, c ? c.due : 0, c?.items)}</Fragment>; })}
+              {both && cell(total(x => { const c = x.cards.get(name); return c ? c.done + c.due : 0; }), total(x => x.cards.get(name)?.due || 0), sums.flatMap(x => x.cards.get(name)?.items || []))}
             </tr>
           ))}
           {hasRent && (
