@@ -86,9 +86,10 @@ function monthsSpanned(transactions, today) {
 const TABS = [
   { id: 'commissions', label: 'Commissions' },
   { id: 'income', label: 'Income' },
+  { id: 'other-income', label: 'Other income' },
 ];
 
-// Each tab has its own address (#income, #commissions), so a reload, a link
+// Each tab has its own address (#income, #commissions, #other-income), so a reload, a link
 // or a link always lands on the tab it names. The sidebar's Income item opens
 // #commissions.
 function openTab(id) { window.location.hash = id; }
@@ -106,6 +107,7 @@ export function IncomePage({ initialTab = TABS[0].id }) {
       </div>
       {tab === 'income' && <IncomeOverview />}
       {tab === 'commissions' && <CommissionsPage />}
+      {tab === 'other-income' && <OtherIncomeOverview />}
     </div>
   );
 }
@@ -380,6 +382,281 @@ function IncomeOverview() {
           {credits.count > credits.top.length && <div className={styles.muted} style={{ marginTop: 8 }}>The {credits.top.length} largest of {credits.count}.</div>}
         </details>
       )}
+    </div>
+  );
+}
+
+/* Everything that isn't payroll: rent, tax refunds, side payments — the
+   "Other income" slice of the Income tab, opened up. Payroll is told apart
+   exactly as there (lib/income splitPaychecks), so the totals match. */
+const OTHER_TOP = 3; // categorical slots 1–3 validate all-pairs; the rest fold into gray
+
+function OtherIncomeOverview() {
+  const { transactions, incomeCategories, loading } = useData();
+  const [range, setRange] = useState(12);
+  const [showAll, setShowAll] = useState(false);
+
+  const result = useMemo(() => {
+    if (!transactions?.length) return null;
+    const today = new Date();
+    const all = monthsSpanned(transactions, today);
+    const keys = range ? all.slice(-(range + 1)) : all;
+    return computeIncome({ transactions, incomeCategories, monthKeys: keys, today });
+  }, [transactions, incomeCategories, range]);
+
+  if (loading && !result) return <div className={styles.empty}>Loading transactions…</div>;
+  if (!result) return <div className={styles.empty}>No transactions yet.</div>;
+
+  const { months, payers } = result;
+  const complete = months.filter(m => !m.partial);
+  const deposits = result.deposits.filter(x => !x.payroll);
+  const completeOther = complete.reduce((s, m) => s + m.parts.other, 0);
+  const completeAll = complete.reduce((s, m) => s + m.total, 0);
+  const avg = complete.length ? completeOther / complete.length : 0;
+
+  // Sources by their total in the range; the top three keep a colour.
+  const totals = {};
+  for (const m of months) for (const [src, v] of Object.entries(m.otherBySource)) totals[src] = (totals[src] || 0) + v;
+  const order = Object.entries(totals).sort((a, b) => b[1] - a[1]).map(([src]) => src);
+  const rangeTotal = order.reduce((s, src) => s + totals[src], 0);
+  const colorOf = src => { const i = order.indexOf(src); return i >= 0 && i < OTHER_TOP ? SERIES[i] : OTHER; };
+  const otherPayers = payers.filter(p => !p.payroll);
+  const today = new Date(new Date().toDateString());
+  const upcoming = otherPayers.filter(p => p.nextExpected && p.nextExpected >= today).sort((a, b) => a.nextExpected - b.nextExpected);
+  const best = complete.reduce((b, m) => (!b || m.parts.other > b.parts.other ? m : b), null);
+  const shown = showAll ? deposits : deposits.slice(0, 15);
+
+  return (
+    <div className={styles.page} data-testid="other-income">
+      <div className={styles.hero}>
+        <div className={styles.heroLabel}>Other income</div>
+        <h1 className={styles.heroTitle}>
+          {money(completeOther)}
+          <span className={styles.heroTitleSub}> over the last {complete.length} complete month{complete.length === 1 ? '' : 's'}</span>
+        </h1>
+        <div className={styles.heroStats}>
+          <Stat value={money(avg)} label="Average a month" />
+          <Stat value={completeAll ? `${Math.round((completeOther / completeAll) * 100)}%` : '—'} label="Of all income" sub={`${money(completeAll)} in total`} />
+          {order[0] && <Stat value={order[0]} label="Biggest source" sub={`${amt(totals[order[0]])} · ${Math.round((totals[order[0]] / rangeTotal) * 100)}% of it`} />}
+          {best && best.parts.other > 0 && <Stat value={money(best.parts.other)} label="Best month" sub={long(best.key)} />}
+        </div>
+      </div>
+
+      <div className={styles.controls}>
+        <div className={styles.segment} role="group" aria-label="Time range">
+          {RANGES.map(r => (
+            <button key={r.label} type="button" className={`${styles.segmentBtn} ${range === r.months ? styles.segmentActive : ''}`} onClick={() => setRange(r.months)}>
+              {r.label}
+            </button>
+          ))}
+        </div>
+        <div className={styles.controlsNote}>
+          Income that isn’t a paycheck: rent you receive, tax refunds and anything else in the Income bucket. Dividends and interest are left out, as on the Income tab.
+        </div>
+      </div>
+
+      {upcoming.length > 0 && (
+        <section className={styles.card} data-testid="other-income-upcoming">
+          <div className={styles.cardHead}>
+            <div>
+              <h2 className={styles.cardTitle}>Coming up</h2>
+              <div className={styles.cardHint}>Regular payers, by when the next payment should arrive.</div>
+            </div>
+          </div>
+          <ul className={styles.dueList}>
+            {upcoming.map(p => (
+              <li key={`${p.source}|${p.name}`}>
+                <span className="material-symbols-outlined">schedule</span>
+                <b>{p.name}</b>
+                <span className={styles.muted}>{p.source} · {p.cadence.label}</span>
+                <span className={styles.dueWhen}>around {day(p.nextExpected)}</span>
+                <span className={styles.num}>~{amt(p.typical)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <section className={styles.card}>
+        <div className={styles.cardHead}>
+          <div>
+            <h2 className={styles.cardTitle}>Other income by month</h2>
+            <div className={styles.cardHint}>
+              {rangeTotal > 0 ? <>{money(rangeTotal)} in the range{months.some(m => m.partial) ? ', this month so far included' : ''}.</> : 'Nothing but payroll in this range.'}
+            </div>
+          </div>
+          {order.length > 0 && (
+            <div className={styles.legend}>
+              {order.slice(0, OTHER_TOP).map(src => <span key={src}><i style={{ background: colorOf(src) }} />{src}</span>)}
+              {order.length > OTHER_TOP && <span><i style={{ background: OTHER }} />Everything else</span>}
+            </div>
+          )}
+        </div>
+        <OtherMonthlyChart months={months} order={order} colorOf={colorOf} />
+      </section>
+
+      <section className={styles.card}>
+        <div className={styles.cardHead}>
+          <div>
+            <h2 className={styles.cardTitle}>Sources</h2>
+            <div className={styles.cardHint}>Where it comes from and who pays it.</div>
+          </div>
+        </div>
+        {order.length === 0 ? <div className={styles.muted}>No other income in this range.</div> : (
+          <div className={styles.tableWrap}>
+            <table className={styles.table} data-testid="other-income-sources">
+              <thead>
+                <tr><th>Source</th><th className={styles.num}>Total</th><th>Share</th><th className={styles.num}>Avg / month</th><th>Paid by</th></tr>
+              </thead>
+              <tbody>
+                {order.map(src => {
+                  const mine = otherPayers.filter(p => p.source === src);
+                  const share = rangeTotal ? totals[src] / rangeTotal : 0;
+                  const avgSrc = complete.length ? complete.reduce((s, m) => s + (m.otherBySource[src] || 0), 0) / complete.length : 0;
+                  const count = deposits.filter(x => x.source === src).length;
+                  return (
+                    <tr key={src}>
+                      <td>
+                        <div className={styles.sourceName}><i style={{ background: colorOf(src) }} />{src}</div>
+                        <div className={styles.muted}>{count} deposit{count === 1 ? '' : 's'} · paid in {months.filter(m => m.otherBySource[src]).length} of {months.length} months</div>
+                      </td>
+                      <td className={styles.num}>{amt(totals[src])}</td>
+                      <td className={styles.shareCell}>
+                        <div className={styles.shareBar}><div style={{ width: `${Math.max(2, share * 100)}%`, background: colorOf(src) }} /></div>
+                        <span>{Math.round(share * 100)}%</span>
+                      </td>
+                      <td className={styles.num}>{amt(avgSrc)}</td>
+                      <td>
+                        <ul className={styles.payers}>
+                          {mine.slice(0, 4).map(p => (
+                            <li key={p.name}>
+                              <b>{p.name}</b>
+                              <span className={styles.muted}>
+                                {' '}· {p.cadence ? p.cadence.label : `${p.count} payment${p.count === 1 ? '' : 's'}`}
+                                {p.cadence && p.cadence.label !== 'irregular' && <> · usually {amt(p.typical)}</>}
+                                {' '}· last {day(p.last)}
+                              </span>
+                            </li>
+                          ))}
+                          {mine.length > 4 && <li className={styles.muted}>and {mine.length - 4} more</li>}
+                        </ul>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className={styles.card}>
+        <div className={styles.cardHead}>
+          <div>
+            <h2 className={styles.cardTitle}>Deposits</h2>
+            <div className={styles.cardHint}>Every non-payroll income deposit in the range, newest first.</div>
+          </div>
+        </div>
+        {deposits.length === 0 ? <div className={styles.muted}>None in this range.</div> : (
+          <div className={styles.tableWrap}>
+            <table className={styles.table} data-testid="other-income-deposits">
+              <thead>
+                <tr><th>Date</th><th>Description</th><th>Source</th><th>Account</th><th className={styles.num}>Amount</th></tr>
+              </thead>
+              <tbody>
+                {shown.map((x, i) => (
+                  <tr key={i}>
+                    <td className={styles.nowrap}>{dayY(x.date)}</td>
+                    <td>{x.description}</td>
+                    <td className={styles.nowrap}><span className={styles.sourceName}><i style={{ background: colorOf(x.source) }} />{x.source}</span></td>
+                    <td className={styles.muted}>{x.account || '—'}</td>
+                    <td className={styles.num}>{cents(x.amount)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {deposits.length > 15 && (
+          <button type="button" className={styles.linkBtn} onClick={() => setShowAll(v => !v)}>
+            {showAll ? 'Show fewer' : `Show all ${deposits.length}`}
+          </button>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/* Other income stacked by source: the top three in their own colours, the
+   rest folded into one gray segment. */
+function OtherMonthlyChart({ months, order, colorOf }) {
+  const [ref, width] = useMeasuredWidth();
+  const [hover, setHover] = useState(null);
+  const top = order.slice(0, OTHER_TOP);
+  const segsOf = m => {
+    const rest = Object.entries(m.otherBySource).filter(([src]) => !top.includes(src)).reduce((s, [, v]) => s + v, 0);
+    return [...top.map(src => ({ key: src, value: m.otherBySource[src] || 0, color: colorOf(src) })), { key: 'rest', value: rest, color: OTHER }].filter(sg => sg.value > 0);
+  };
+  const H = 260;
+  const pad = { top: 16, right: 8, bottom: 26, left: 48 };
+  const innerW = width - pad.left - pad.right;
+  const innerH = H - pad.top - pad.bottom;
+  const max = niceMax(Math.max(1, ...months.map(m => m.parts.other)));
+  const step = innerW / Math.max(1, months.length);
+  const barW = Math.max(4, Math.min(34, step * 0.62));
+  const y = v => pad.top + innerH - (v / max) * innerH;
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map(f => f * max);
+  const labelEvery = Math.ceil(months.length / Math.max(1, Math.floor(innerW / 52)));
+
+  return (
+    <div ref={ref} className={styles.chartWrap} data-testid="other-income-by-month">
+      <svg width={width} height={H} role="img" aria-label="Other income by month, stacked by source">
+        {ticks.map(t => (
+          <g key={t}>
+            <line x1={pad.left} x2={width - pad.right} y1={y(t)} y2={y(t)} stroke="var(--color-surface-alt)" />
+            <text x={pad.left - 8} y={y(t) + 4} textAnchor="end" className={styles.axisText}>{axis(t)}</text>
+          </g>
+        ))}
+        {months.map((m, i) => {
+          const x0 = pad.left + step * i + step / 2 - barW / 2;
+          const segs = segsOf(m);
+          let base = 0;
+          return (
+            <g key={m.key} data-month={m.key}>
+              {segs.map((sg, j) => {
+                const t = y(base + sg.value);
+                const hh = Math.max(0, y(base) - t - (j > 0 ? 2 : 0));
+                base += sg.value;
+                if (hh <= 0) return null;
+                const r = j === segs.length - 1 ? Math.min(4, barW / 2, hh) : 0;
+                return <path key={sg.key} d={`M${x0},${t + hh} V${t + r} Q${x0},${t} ${x0 + r},${t} H${x0 + barW - r} Q${x0 + barW},${t} ${x0 + barW},${t + r} V${t + hh} Z`} fill={sg.color} />;
+              })}
+            </g>
+          );
+        })}
+        {months.map((m, i) => i % labelEvery === 0 && (
+          <text key={m.key} x={pad.left + step * i + step / 2} y={H - 8} textAnchor="middle" className={styles.axisText}>{short(m.key)}{m.partial ? '*' : ''}</text>
+        ))}
+        <line x1={pad.left} x2={width - pad.right} y1={y(0)} y2={y(0)} stroke="var(--color-text-muted)" />
+        {months.map((m, i) => (
+          <rect key={m.key} x={pad.left + step * i} y={pad.top} width={step} height={innerH} fill="transparent" onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} />
+        ))}
+      </svg>
+      {hover != null && months[hover] && (() => {
+        const m = months[hover];
+        const rows = Object.entries(m.otherBySource).sort((a, b) => b[1] - a[1]);
+        const left = Math.min(width - 250, Math.max(0, pad.left + step * hover + step / 2 - 125));
+        return (
+          <div className={styles.tooltip} style={{ left, top: 4 }} data-testid="other-income-tooltip">
+            <div className={styles.tooltipTitle}>{long(m.key)}{m.partial ? ' (so far)' : ''}</div>
+            {rows.length === 0 && <div className={styles.muted}>No other income</div>}
+            {rows.slice(0, 5).map(([src, v]) => <div key={src}><i style={{ background: colorOf(src) }} />{src}<b>{amt(v)}</b></div>)}
+            {rows.length > 5 && <div className={styles.tooltipSub}>and {rows.length - 5} more</div>}
+            {rows.length > 0 && <div className={styles.tooltipTotal}>Total<b>{money(m.parts.other)}</b></div>}
+          </div>
+        );
+      })()}
+      {months.some(m => m.partial) && <div className={styles.chartFoot}>* month in progress</div>}
     </div>
   );
 }

@@ -308,8 +308,8 @@ export function App() {
   // CSR Benefits is a tab of Card Promotions, so its link lights up that item.
   // Spending Trends is a tab of Spending; its old link still opens it.
   // Assets & Liabilities is a tab of Net Worth; same again.
-  // Commissions is a tab of Income.
-  const navActive = view === 'benefits' ? 'promos' : view === 'trends' ? 'budgets' : view === 'assets' ? 'networth' : view === 'commissions' ? 'income' : view;
+  // Commissions and Other income are tabs of Income.
+  const navActive = view === 'benefits' ? 'promos' : view === 'trends' ? 'budgets' : view === 'assets' ? 'networth' : view === 'commissions' || view === 'other-income' ? 'income' : view;
 
   function navigate(id) {
     window.location.hash = id;
@@ -322,6 +322,7 @@ export function App() {
       case 'transactions': return <TransactionsPage />;
       case 'income': return <IncomePage key="income" initialTab="income" />;
       case 'commissions': return <IncomePage key="commissions" initialTab="commissions" />;
+      case 'other-income': return <IncomePage key="other-income" initialTab="other-income" />;
       case 'cashflow': return <CashFlowPage />;
       case 'overshot': return <OvershotPage />;
       case 'networth': return <NetWorthPage key="networth" />;
