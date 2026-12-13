@@ -286,3 +286,31 @@ describe('Top Categories — Uncategorized', () => {
     expect(html).toContain('…and 3 more.');
   });
 });
+
+describe('card promotions table', () => {
+  it('groups still-to-use above used, by expiry, warning on the next to expire', async () => {
+    const { summarizeCardPromos } = await import('./cardPromos.js');
+    const promos = [
+      { id: 'done', card: 'CSR', name: 'Travel Credit', value: 300, period: 'annual', completedAt: '2026-08-01' },
+      { id: 'annual', card: 'CSR', name: 'Priority Pass', value: 469, period: 'annual' },
+      { id: 'monthly', card: 'CSR', name: 'Lyft Credit', value: 10, period: 'monthly' },
+    ];
+    const cardPromos = summarizeCardPromos({ promos, transactions: [], asOf: new Date(2026, 7, 25) });
+    const html = renderWeeklyEmailHtml({
+      range: { start: '2026-08-17', end: '2026-08-23' }, expenseTotal: 0, priorTotal: 0, wowDelta: 0, wowPct: 0,
+      topCategories: [], topMerchants: [], uncategorized: [], transactionCount: 0, uncategorizedCount: 0,
+      monthlyTrends: null, monthCompare: null, weekCompare: null, aboveRange: [], suboptimalCards: null, cardPromos,
+    });
+    const at = s => html.indexOf(s);
+    expect(at('Still to use')).toBeGreaterThan(-1);
+    expect(at('Still to use')).toBeLessThan(at('Lyft Credit'));
+    expect(at('Lyft Credit')).toBeLessThan(at('Priority Pass'));
+    expect(at('Priority Pass')).toBeLessThan(at('>Used<span'));
+    expect(at('>Used<span')).toBeLessThan(at('Travel Credit'));
+    // One warning, on Lyft (Aug 31), not on Priority Pass (Dec 31).
+    expect(html.split('Expires next').length - 1).toBe(1);
+    expect(at('Expires next')).toBeGreaterThan(at('Lyft Credit'));
+    expect(at('Expires next')).toBeLessThan(at('Priority Pass'));
+    expect(html).toContain('in 6 days');
+  });
+});

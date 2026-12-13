@@ -710,15 +710,24 @@ export function renderWeeklyEmailHtml(summary, opts = {}) {
   parts.cardPromos = (cardPromos && cardPromos.items && cardPromos.items.length) ? (() => {
     const cycleWord = p => (p === 'weekly' ? 'week' : p === 'monthly' ? 'month' : p === 'quarterly' ? 'quarter' : p === 'semiannual' ? 'half-year' : 'year');
 
-    const promoRows = cardPromos.items.map(item => {
+    // Days from the summary's day to an expiry, both read as local days.
+    const daysUntil = iso => {
+      const from = emailDate(cardPromos.asOf) || new Date();
+      const to = emailDate(iso);
+      if (!to) return null;
+      return Math.round((new Date(to.getFullYear(), to.getMonth(), to.getDate()) - new Date(from.getFullYear(), from.getMonth(), from.getDate())) / 86400000);
+    };
+    const inDays = n => (n == null ? '' : n < 0 ? `${-n} day${n === -1 ? '' : 's'} ago` : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`);
+    const cell = 'padding:9px 8px;vertical-align:top;border-top:1px solid #f1f5f9;';
+
+    const promoRow = item => {
       const capped = Math.min(item.used, item.value);
-      const pct = item.value > 0 ? Math.min(100, Math.round((capped / item.value) * 100)) : 0;
       // Marked done on the page, or used up by matching charges. A promo with
       // no dollar value set has nothing remaining, but it isn't "used" either.
-      const done = item.completed || (item.value > 0 && item.remaining <= 0);
+      const done = item.done ?? (item.completed || (item.value > 0 && item.remaining <= 0));
       const noValue = !done && !(item.value > 0);
-      const barColor = done ? '#16a34a' : (item.color || '#0058be');
       const last = item.lastTransaction;
+      const warn = item.id != null && (cardPromos.nextExpiringIds || [cardPromos.nextExpiringId]).includes(item.id);
 
       // Three states that mean genuinely different things: a benefit with no
       // match rule cannot have a last charge, one with rules but no hits has
@@ -726,35 +735,54 @@ export function renderWeeklyEmailHtml(summary, opts = {}) {
       // the case actually worth flagging.
       let lastLine;
       if (item.completed) {
-        lastLine = `<span style="color:#16a34a;font-weight:600;">&#10003; Marked done${item.completedAt ? ` ${shortDate(item.completedAt)}` : ''}</span>${item.completedNote ? ` · ${escapeHtml(item.completedNote)}` : ''}`;
+        lastLine = `<span style="color:#16a34a;font-weight:600;">Marked done${item.completedAt ? ` ${shortDate(item.completedAt)}` : ''}</span>${item.completedNote ? ` · ${escapeHtml(item.completedNote)}` : ''}`;
       } else if (!last) {
-        lastLine = item.tracked ? 'No matching charge yet' : 'Tracked by hand — no match rule set';
+        lastLine = item.tracked ? 'No matching charge yet' : 'Tracked by hand';
       } else {
-        const acct = last.account ? ` · ${escapeHtml(last.account)}` : '';
         const stale = last.inCurrentCycle
           ? ''
           : ` <span style="color:#b45309;">(before this ${cycleWord(item.period)})</span>`;
-        lastLine = `${shortDate(last.date)} · ${escapeHtml(last.description || 'charge')} · ${money(last.amount)}${acct}${stale}`;
+        lastLine = `${shortDate(last.date)} · ${escapeHtml(last.description || 'charge')} · ${money(last.amount)}${stale}`;
       }
 
+      const n = daysUntil(item.expires);
+      const expires = item.expires
+        ? `<div style="font-size:12px;color:${done ? '#94a3b8' : '#111'};white-space:nowrap;">${dayMonth(item.expires)}</div>
+                <div style="font-size:11px;color:${warn ? '#b45309' : '#94a3b8'};white-space:nowrap;${warn ? 'font-weight:700;' : ''}">${done ? 'renews after' : inDays(n)}</div>`
+        : '<div style="font-size:11px;color:#94a3b8;">—</div>';
+      const amount = noValue
+        ? '<div style="font-size:11px;color:#94a3b8;">No value set</div>'
+        : `<div style="font-size:12.5px;font-weight:700;color:#111;white-space:nowrap;font-variant-numeric:tabular-nums;">${money(capped)} <span style="color:#64748b;font-weight:400;">of ${money(item.value)}</span></div>
+                <div style="font-size:11px;color:${done ? '#16a34a' : '#64748b'};white-space:nowrap;">${item.completed ? 'Done' : done ? 'Fully used' : `${money(item.remaining)} left`}</div>`;
+
       return `
-            <tr>
-              <td style="padding:8px 8px 8px 0;vertical-align:top;">
-                <div style="font-size:12.5px;font-weight:600;color:#111;">${item.completed ? '<span style="color:#16a34a;">&#10003;</span> ' : ''}${escapeHtml(item.name)}</div>
+            <tr style="${warn ? 'background:#fffbeb;' : ''}">
+              <td style="${cell}${warn ? 'border-left:3px solid #f59e0b;' : ''}">
+                <div style="font-size:12.5px;font-weight:600;color:${done ? '#475569' : '#111'};">${done ? '<span style="color:#16a34a;">&#10003;</span> ' : ''}${escapeHtml(item.name)}</div>
                 <div style="font-size:11px;color:#94a3b8;margin-top:2px;">${escapeHtml(item.card)} · ${escapeHtml(item.period)}</div>
-                <div style="font-size:11px;color:#64748b;margin-top:4px;">${lastLine}</div>
+                ${warn ? `<div style="display:inline-block;margin-top:5px;padding:1px 7px;border-radius:999px;background:#fef3c7;color:#92400e;font-size:10.5px;font-weight:700;">&#9888; Expires next${n != null ? ` · ${inDays(n)}` : ''}</div>` : ''}
               </td>
-              <td style="padding:8px 0;vertical-align:top;text-align:right;white-space:nowrap;width:156px;">
-                ${noValue
-                  ? '<div style="font-size:11px;color:#94a3b8;">No value set</div>'
-                  : `<div style="font-size:12.5px;font-weight:700;color:#111;font-variant-numeric:tabular-nums;">${money(capped)} <span style="color:#64748b;font-weight:400;">of ${money(item.value)}</span></div>
-                <div style="background:#f1f5f9;border-radius:4px;height:6px;overflow:hidden;margin-top:6px;">
-                  <div style="background:${barColor};height:6px;width:${done ? 100 : Math.max(pct, 2)}%;"></div>
-                </div>
-                <div style="font-size:11px;color:${done ? '#16a34a' : '#64748b'};margin-top:4px;">${item.completed ? 'Done' : done ? 'Fully used' : money(item.remaining) + ' left'}</div>`}
-              </td>
+              <td style="${cell}font-size:11px;color:#64748b;">${lastLine}</td>
+              <td style="${cell}text-align:right;">${amount}</td>
+              <td style="${cell}text-align:right;">${expires}</td>
             </tr>`;
-    }).join('');
+    };
+
+    const isDone = i => i.done ?? (i.completed || (i.value > 0 && i.remaining <= 0));
+    const open = cardPromos.items.filter(i => !isDone(i));
+    const used = cardPromos.items.filter(isDone);
+    const groupRow = (label, sub, color) => `
+            <tr>
+              <td colspan="4" style="padding:14px 0 6px;font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:${color};">${label}<span style="font-weight:400;letter-spacing:0;text-transform:none;color:#64748b;"> · ${sub}</span></td>
+            </tr>`;
+    const openLeft = open.reduce((s, i) => s + (i.remaining || 0), 0);
+    const promoRows = `
+            <tr>
+              <th align="left" style="padding:0 8px 6px 0;font-size:10.5px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#94a3b8;">Benefit</th>
+              <th align="left" style="padding:0 8px 6px;font-size:10.5px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#94a3b8;">Last used</th>
+              <th align="right" style="padding:0 8px 6px;font-size:10.5px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#94a3b8;">Used</th>
+              <th align="right" style="padding:0 8px 6px;font-size:10.5px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#94a3b8;">Expires</th>
+            </tr>${open.length ? groupRow('Still to use', `${open.length} · ${money(openLeft)} left`, '#b45309') + open.map(promoRow).join('') : ''}${used.length ? groupRow('Used', `${used.length}`, '#16a34a') + used.map(promoRow).join('') : ''}`;
 
     const more = cardPromos.moreCount
       ? `<div style="font-size:11px;color:#94a3b8;margin-top:10px;font-style:italic;">and ${cardPromos.moreCount} more on the Card Promotions tab.</div>`

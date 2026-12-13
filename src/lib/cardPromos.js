@@ -136,6 +136,8 @@ function addPeriod(date, period) {
   return d;
 }
 
+const isoDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
 function startOfDay(v) {
   const d = v instanceof Date ? new Date(v) : new Date(v);
   if (isNaN(d)) return null;
@@ -353,6 +355,13 @@ export function summarizeCardPromos({ promos, transactions, asOf = new Date(), l
     const matches = matchingTransactions(p, transactions, promoTags);
     const last = matches[0] || null;
     const cycleStart = periodWindowStart(p.period, asOf);
+    const remaining = Math.max(0, value - Math.min(used, value));
+    // The last day to use it this cycle: the day before it resets. A one-time
+    // benefit with a date set by hand expires on that date; without one, never.
+    const reset = nextResetDate(p, asOf);
+    const expires = reset
+      ? (isRecurringPeriod(p.period) ? new Date(reset.getFullYear(), reset.getMonth(), reset.getDate() - 1) : reset)
+      : null;
     return {
       id: p.id,
       card: p.card || '',
@@ -363,8 +372,11 @@ export function summarizeCardPromos({ promos, transactions, asOf = new Date(), l
       used,
       // Never report more used than the promo is worth — a $300 credit with
       // $900 of matching travel is used up, not 300% used.
-      remaining: Math.max(0, value - Math.min(used, value)),
+      remaining,
       completed,
+      // Taken advantage of: marked done, or its value used up by charges.
+      done: completed || (value > 0 && remaining <= 0),
+      expires: expires ? isoDay(expires) : null,
       // The day it was ticked off, for "Marked done Sep 20" in the email.
       completedAt: completed ? (p.completedAt || null) : null,
       // Where it went, as typed when it was ticked off ("Delta flight to SFO").
@@ -389,11 +401,16 @@ export function summarizeCardPromos({ promos, transactions, asOf = new Date(), l
   const totalValue = rows.reduce((s, r) => s + r.value, 0);
   const totalUsed = rows.reduce((s, r) => s + Math.min(r.used, r.value), 0);
 
+  // Not yet taken advantage of first, then what has been; each by when it
+  // expires, soonest first (no expiry last), then the most left on the table.
   const ranked = [...rows].sort((a, b) => {
-    // Most left on the table first; ties broken by the bigger benefit.
+    if (a.done !== b.done) return a.done ? 1 : -1;
+    if (a.expires !== b.expires) return !a.expires ? 1 : !b.expires ? -1 : a.expires < b.expires ? -1 : 1;
     if (b.remaining !== a.remaining) return b.remaining - a.remaining;
     return b.value - a.value;
   });
+  // The next unused benefit to expire: the money most at risk.
+  const nextExpiring = ranked.find(r => !r.done && r.expires) || null;
 
   return {
     totalValue,
@@ -403,6 +420,12 @@ export function summarizeCardPromos({ promos, transactions, asOf = new Date(), l
     count: rows.length,
     completedCount: rows.filter(r => r.completed).length,
     items: ranked.slice(0, limit),
+    nextExpiringId: nextExpiring ? nextExpiring.id : null,
+    // Every unused benefit expiring that same day: a tie isn't settled by
+    // whichever happened to sort first.
+    nextExpiringIds: nextExpiring ? ranked.filter(r => !r.done && r.expires === nextExpiring.expires).map(r => r.id) : [],
+    // The day the summary was worked out, for "in 18 days" beside each expiry.
+    asOf: isoDay(asOf instanceof Date ? asOf : new Date(asOf)),
     moreCount: Math.max(0, ranked.length - limit),
   };
 }
