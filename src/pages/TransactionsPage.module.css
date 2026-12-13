@@ -1040,7 +1040,7 @@
   gap: 2px;
   background: var(--color-surface-alt);
   border-radius: 8px;
-  padding: 2px;
+  padding: 0 2px;
 }
 
 .chartModeBtn {
@@ -2152,6 +2152,27 @@
   cursor: pointer;
   color: inherit;
   display: flex;
-  padding: 2px;
+  padding: 0 2px;
   border-radius: 999px;
+}
+
+/* Undo a moved date, back to the day the bank posted it. */
+.dateReset {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 2px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--color-secondary, #0058be);
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+.dateReset:hover {
+  background: var(--color-surface-alt);
+}
+
+.dateReset .material-symbols-outlined {
+  font-size: 12px;
 }

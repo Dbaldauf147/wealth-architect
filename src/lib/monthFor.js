@@ -37,6 +37,16 @@ export function parseTxnDate(value) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+/**
+ * The day the money actually moved: the bank's own date, not one picked for
+ * reporting. Answering "which month is this for?" with December moves a Nov 30
+ * paycheck to Dec 1 for the charts, but it still landed on Nov 30 — and the
+ * payment calendar and paycheck detection are about when cash landed.
+ */
+export function postedDate(t) {
+  return parseTxnDate(t?.originalDate || t?.date);
+}
+
 export function shiftMonthKey(key, n) {
   const [y, m] = key.split('-').map(Number);
   const i = y * 12 + (m - 1) + n;

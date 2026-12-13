@@ -108,6 +108,22 @@ describe('detectPaychecks with ISO dates', () => {
   });
 });
 
+describe('detectPaychecks reads the day it posted', () => {
+  // "Which month is this for?" answered with the next month stores the 1st
+  // of it as the date. The paycheck still landed on its own day.
+  const rows = ledger().map(t => {
+    const [m, day, y] = t.date.split('/').map(Number);
+    if (!(t.amount > 0) || day < 28) return t;
+    return { ...t, originalDate: t.date, date: `${m === 12 ? 1 : m + 1}/1/${m === 12 ? y + 1 : y}` };
+  });
+  const [p] = detectPaychecks({ transactions: rows, incomeCategories: ['Paycheck', 'Income'], today });
+
+  it('keeps month-end pay at the month end, not on the 1st it was reported in', () => {
+    expect(p.slots.map(s => s.label)).toEqual(['mid-month', 'end of month']);
+    expect(p.slots[1].last.date).toEqual(d(2026, 9, 30));
+  });
+});
+
 describe('projectPaychecks', () => {
   const paychecks = detectPaychecks({ transactions: ledger(), incomeCategories: ['Paycheck'], today });
   it('projects each deposit to its next business day, skipping ones already paid', () => {

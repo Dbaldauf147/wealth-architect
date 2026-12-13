@@ -3,6 +3,7 @@ import { useData, useDataActions } from '../contexts/DataContext';
 import { buildCardSchedule } from '../lib/cardSchedule';
 import { detectPaychecks, projectPaychecks, paycheckDetail } from '../lib/upcomingCash';
 import { payerKey } from '../lib/income';
+import { postedDate } from '../lib/monthFor';
 import { computeCardLookback } from '../lib/cashflowExport';
 import { comparePaymentForCard, buildChargeSheets, buildPaymentHistory, auditPrediction } from '../lib/paymentReconcile';
 import { resolveCloseDay, ordinal } from '../lib/statementWindows';
@@ -877,10 +878,11 @@ export function CardsPage() {
         if (!(amount > 0) || !t.date) continue;
         const payer = keys.get(payerKey(t.description));
         if (!payer) continue;
-        // A bare 2026-11-14 is UTC midnight — the 13th here. Read it as a local day.
-        const iso = /^\d{4}-\d{2}-\d{2}$/.test(String(t.date));
-        const date = new Date(iso ? `${t.date}T00:00:00` : t.date);
-        if (isNaN(date) || date.getTime() > now.getTime()) continue;
+        // The day it landed, even when "which month is this for?" moved it to
+        // the 1st for reporting (a bare ISO date is read as a local day).
+        const posted = postedDate(t);
+        const date = posted && new Date(posted.getFullYear(), posted.getMonth(), posted.getDate());
+        if (!date || date.getTime() > now.getTime()) continue;
         const cell = cellIndex.get(cellKey(date));
         if (cell) cell.paychecks.push({ payer, amount, actual: true });
       }
