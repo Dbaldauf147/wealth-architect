@@ -17,7 +17,7 @@ import { StatementCell, StatementAuditReport } from '../components/StatementAudi
 import HsaTracker from '../components/HsaTracker';
 import { CalendarBreakdownModal } from '../components/CalendarBreakdownModal';
 import {
-  cardPaidBreakdown, cardNextBreakdown, cardTypicalBreakdown,
+  cardPaidBreakdown, cardNextBreakdown, cardTypicalBreakdown, cardFollowingBreakdown,
   paycheckPaidBreakdown, paycheckProjectedBreakdown, rentBreakdown,
 } from '../lib/calendarBreakdown';
 import { useHsa } from '../hooks/useHsa';
@@ -896,10 +896,20 @@ export function CardsPage() {
       // typical bill — their statements haven't closed (or started) yet.
       for (const p of projectLaterPayments(s, windowEnd)) {
         const cell = cellIndex.get(cellKey(p.date));
-        if (cell) cell.payments.push({
-          card: s.card, color: s.color, amount: p.amount, actual: false, typical: true,
-          breakdown: () => cardTypicalBreakdown({ entry: s, label: displayName(s.card), date: p.date, amount: p.amount }),
-        });
+        if (!cell) continue;
+        // The first one's statement is open now: its charges so far plus the
+        // rest at the recent pace. Past it, the card's usual bill.
+        if (p.following) {
+          cell.payments.push({
+            card: s.card, color: s.color, amount: p.amount, actual: false, following: s.following,
+            breakdown: () => cardFollowingBreakdown({ entry: s, label: displayName(s.card) }),
+          });
+        } else {
+          cell.payments.push({
+            card: s.card, color: s.color, amount: p.amount, actual: false, typical: true,
+            breakdown: () => cardTypicalBreakdown({ entry: s, label: displayName(s.card), date: p.date, amount: p.amount }),
+          });
+        }
       }
     }
 
@@ -1575,7 +1585,7 @@ export function CardsPage() {
                             {...chipProps(p)}
                             className={p.actual ? styles.calendarChip : `${styles.calendarChip} ${styles.calendarChipProjected}`}
                             style={p.actual ? { background: p.color } : { color: p.color, borderColor: p.color }}
-                            title={`${displayName(p.card)} — ${fmt(p.amount)} ${p.actual ? 'paid' : 'projected'} on ${fmtDate(c.date)}${p.typical ? '\nIts usual bill (median of the last 3 payments) — that statement hasn’t closed yet.' : ''}\nClick for the line items`}
+                            title={`${displayName(p.card)} — ${fmt(p.amount)} ${p.actual ? 'paid' : 'projected'} on ${fmtDate(c.date)}${p.typical ? '\nIts usual bill (median of the last 3 payments) — that statement hasn’t opened yet.' : ''}${p.following ? `\n${fmt(p.following.soFar)} charged so far + ~${fmt(p.following.rest)} for the ${p.following.daysLeft} days left on the statement` : ''}\nClick for the line items`}
                           >
                             {fmt(p.amount)}
                           </div>

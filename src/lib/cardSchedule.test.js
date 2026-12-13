@@ -247,14 +247,69 @@ describe('projectLaterPayments — the bills after the next one', () => {
   ];
   const s = only(txns, new Date(2026, 11, 1));
 
-  it('rolls the card\'s own day forward, at its typical bill', () => {
+  it('rolls the card\'s own day forward; past the open statement, at its typical bill', () => {
     expect(s.nextPaymentDate).toEqual(new Date(2026, 11, 12));
     const later = projectLaterPayments(s, new Date(2027, 1, 28));
     expect(later.map(p => [p.date.getMonth() + 1, p.date.getDate()])).toEqual([[1, 12], [2, 12]]);
-    expect(later.every(p => p.amount === 2500)).toBe(true);   // median of 3000, 2000, 2500
+    // Jan 12 settles the statement open now: worked out from its charges.
+    expect(later[0].following).toBe(true);
+    expect(later[0].amount).toBe(s.following.amount);
+    expect(later[1]).toEqual({ date: new Date(2027, 1, 12), amount: 2500 });   // median of 3000, 2000, 2500
   });
 
   it('is empty without a next payment to roll from', () => {
     expect(projectLaterPayments(only([buy('2026-11-20', -700)], new Date(2026, 11, 1)), new Date(2027, 1, 28))).toEqual([]);
+  });
+});
+
+describe('the bill after the next one — its statement is open now', () => {
+  /* Statements close on the 14th and are paid on the 12th of the month after
+     (closing day set). On Dec 1 the Dec 12 payment settles the Nov 14
+     statement; Jan 12 settles the one open now, Nov 15 – Dec 14. */
+  const txns = [
+    // Three months of steady spending, $30 a day: the pace.
+    ...Array.from({ length: 90 }, (_, i) => {
+      const d = new Date(2026, 7, 16 + i);
+      return buy(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`, -30);
+    }),
+    pay('2026-09-12', 900), pay('2026-10-12', 900), pay('2026-11-12', 900),
+    // On the open statement so far.
+    buy('2026-11-20', -400, 'Flight'), buy('2026-11-28', -100, 'Dinner'),
+  ];
+  const asOf = new Date(2026, 11, 1);
+  const s = buildCardSchedule({ cards, transactions: txns, asOf, closeDays: { [CARD]: 14 } })[0];
+
+  it('is the charges on it so far plus the days left at the recent pace', () => {
+    const f = s.following;
+    expect(f.date).toEqual(new Date(2027, 0, 12));
+    expect(f.statementFrom).toEqual(new Date(2026, 10, 15));
+    expect(f.statementClose).toEqual(new Date(2026, 11, 14));
+    expect(f.charges.map(t => t.description)).toEqual(['Dinner', 'Flight']);
+    expect(f.soFar).toBe(500);
+    expect(f.daysLeft).toBe(13);
+    expect(f.pace).toBeCloseTo(30, 0);   // $30 a day over the 90 days before it opened
+    expect(f.amount).toBeCloseTo(500 + f.pace * 13, 0);
+    expect(f.closed).toBe(false);
+  });
+
+  it('leaves the next bill alone: it settles the statement that closed', () => {
+    expect(s.nextPaymentDate).toEqual(new Date(2026, 11, 12));
+    expect(s.nextPaymentCharges.map(t => t.description)).not.toContain('Flight');
+  });
+
+  it('only that one: the bills after it are at the typical bill', () => {
+    const later = projectLaterPayments(s, new Date(2027, 2, 31));
+    expect(later[0].following).toBe(true);
+    expect(later.slice(1).length).toBeGreaterThan(0);
+    expect(later.slice(1).every(p => !p.following && p.amount === 900)).toBe(true);
+  });
+
+  it('is null while its statement hasn\'t opened yet', () => {
+    // Nov 13: the Nov 12 bill is paid, so the next is Dec 12 (the Nov 14
+    // statement, still open) and the one after settles Dec 14's, not open yet.
+    const early = buildCardSchedule({ cards, transactions: txns.filter(t => !String(t.date).startsWith('2026-11-2')), asOf: new Date(2026, 10, 13), closeDays: { [CARD]: 14 } })[0];
+    expect(early.nextPaymentDate).toEqual(new Date(2026, 11, 12));
+    expect(early.following).toBeNull();
+    expect(projectLaterPayments(early, new Date(2027, 0, 31)).every(p => !p.following)).toBe(true);
   });
 });

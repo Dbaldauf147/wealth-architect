@@ -183,10 +183,84 @@ function projectNextFromPattern(pattern, after, asOf) {
   return null;
 }
 
+/** The payment after `d`: the card's recurrence (or cadence) one step on. */
+function paymentAfter(entry, d) {
+  const after = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+  return (entry.recurrencePattern && projectNextFromPattern(entry.recurrencePattern, d, after))
+    || new Date(d.getFullYear(), d.getMonth(), d.getDate() + (entry.cadenceDays || 30));
+}
+
+const DAY_MS = 86400000;
+const round2 = n => Math.round(n * 100) / 100;
+// How far back the daily spending pace looks.
+const PACE_DAYS = 90;
+
+/* The bill after the next one. Its statement is the one open now (the next
+   payment settles the one that just closed), so part of it is already known:
+   the charges on it so far, plus the rest of the cycle at the card's recent
+   daily pace. Null when that statement hasn't opened yet, or there's no window
+   to place it in — the usual bill stands in then. */
+function projectFollowingBill({ entry, txs, asOf, closeDay }) {
+  if (!entry.nextPaymentDate) return null;
+  const date = paymentAfter(entry, entry.nextPaymentDate);
+  let open = null; // exclusive
+  let close = null; // inclusive
+  if (closeDay) {
+    const cycle = cyclePaidBy(date, closeDay);
+    open = addDays(cycle.openDate, -1);
+    close = cycle.closeDate;
+  } else if (entry.statementClose) {
+    const len = entry.statementOpen
+      ? Math.max(1, Math.round((entry.statementClose - entry.statementOpen) / DAY_MS))
+      : entry.cadenceDays || 30;
+    open = entry.statementClose;
+    close = addDays(entry.statementClose, len);
+  }
+  if (!open || !close || asOf <= open) return null;
+
+  const asOfMid = new Date(asOf.getFullYear(), asOf.getMonth(), asOf.getDate());
+  const spend = txs
+    .filter(t => !isCreditCardPayment(t))
+    .map(t => ({ ...t, _date: parseDate(t.date) }))
+    .filter(t => t._date);
+  const charges = spend
+    .filter(t => t._date > open && t._date <= close && t._date <= asOf)
+    .sort((a, b) => b._date - a._date);
+  const soFar = round2(charges.reduce((s, t) => s - t.amount, 0));
+
+  // Net spending a day over the last PACE_DAYS before this statement opened
+  // (less if the card's history is shorter); the usual bill over the cycle
+  // when there's too little to go on.
+  const first = spend.reduce((m, t) => (t._date < m ? t._date : m), open);
+  const span = Math.min(PACE_DAYS, Math.round((open - first) / DAY_MS));
+  const from = addDays(open, -span);
+  let pace;
+  let paceFrom;
+  if (span >= 20) {
+    pace = spend.filter(t => t._date > from && t._date <= open).reduce((s, t) => s - t.amount, 0) / span;
+    paceFrom = `the ${span} days before this statement opened`;
+  } else {
+    const recent = entry.payments.slice(-3).map(p => p.amount).sort((a, b) => a - b);
+    const typical = recent.length ? recent[recent.length >> 1] : 0;
+    pace = typical / (entry.cadenceDays || 30);
+    paceFrom = 'its usual bill';
+  }
+  pace = Math.max(0, pace);
+  const daysLeft = Math.max(0, Math.round((close - asOfMid) / DAY_MS));
+  const rest = round2(pace * daysLeft);
+  return {
+    date, statementFrom: addDays(open, 1), statementClose: close, closed: daysLeft === 0,
+    charges, soFar, rest, amount: round2(soFar + rest), pace: round2(pace), daysLeft, paceFrom,
+  };
+}
+
 /** The payments after the next one, through `until`: the same recurrence
- *  (or cadence) rolled forward, each at the card's typical bill — the median
- *  of its last three payments, since none of those statements exist yet.
- *  @returns [{ date, amount }] */
+ *  (or cadence) rolled forward. The first of them, whose statement is open
+ *  now, is its charges so far plus the rest at the recent pace (`following`)
+ *  when the schedule worked one out; the rest are at the card's typical bill
+ *  — the median of its last three payments — since those statements haven't
+ *  opened.
+ *  @returns [{ date, amount, following? }] */
 export function projectLaterPayments(entry, until) {
   if (!entry?.nextPaymentDate || !entry.payments?.length) return [];
   const recent = entry.payments.slice(-3).map(p => p.amount).sort((a, b) => a - b);
@@ -194,11 +268,13 @@ export function projectLaterPayments(entry, until) {
   const out = [];
   let d = entry.nextPaymentDate;
   for (let i = 0; i < 24; i++) {
-    const after = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
-    const next = (entry.recurrencePattern && projectNextFromPattern(entry.recurrencePattern, d, after))
-      || new Date(d.getFullYear(), d.getMonth(), d.getDate() + (entry.cadenceDays || 30));
+    const next = paymentAfter(entry, d);
     if (next > until) break;
-    out.push({ date: next, amount: Math.round(amount * 100) / 100 });
+    if (i === 0 && entry.following && entry.following.date.getTime() === next.getTime()) {
+      out.push({ date: next, amount: entry.following.amount, following: true });
+    } else {
+      out.push({ date: next, amount: round2(amount) });
+    }
     d = next;
   }
   return out;
@@ -365,7 +441,7 @@ export function buildCardSchedule({ cards, transactions, asOf = new Date(), clos
     // further can land in it.
     const statementClosed = !!(statementClose && statementClose <= asOf);
 
-    return {
+    const entry = {
       card: card.name,
       color: card.color || null,
       payments,
@@ -386,5 +462,7 @@ export function buildCardSchedule({ cards, transactions, asOf = new Date(), clos
       windowSource,
       close,
     };
+    entry.following = projectFollowingBill({ entry, txs, asOf, closeDay: windowSource === 'closeDay' ? close.day : null });
+    return entry;
   });
 }
