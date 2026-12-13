@@ -39,6 +39,30 @@ function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+// Under Top Categories' "Uncategorized" bar: the transactions that make it
+// up, indented, so the row explains itself. Ten at most; the rest counted.
+const UNCAT_SHOWN = 10;
+function uncatCategoryRows(txns) {
+  const rows = txns.slice(0, UNCAT_SHOWN).map(t => `
+            <tr>
+              <td style="padding:2px 12px 2px 0;font-size:12px;color:#64748b;white-space:nowrap;vertical-align:top;">${dayMonth(t.date)}</td>
+              <td style="padding:2px 0;font-size:12px;color:#334155;vertical-align:top;">${escapeHtml(t.description)}${t.account ? `<span style="color:#94a3b8;"> · ${escapeHtml(t.account)}</span>` : ''}</td>
+              <td style="padding:2px 0 2px 12px;font-size:12px;color:#111;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;vertical-align:top;">${money(Math.abs(t.amount))}</td>
+            </tr>`).join('');
+  const more = txns.length > UNCAT_SHOWN
+    ? `<div style="font-size:12px;color:#64748b;padding-top:4px;">…and ${txns.length - UNCAT_SHOWN} more.</div>`
+    : '';
+  return `
+      <tr data-uncategorized-txns>
+        <td colspan="3" style="padding:0 0 8px 16px;">
+          <div style="border-left:2px solid #e2e8f0;padding-left:12px;">
+            <table role="presentation" width="100%" style="border-collapse:collapse;">${rows}
+            </table>${more}
+          </div>
+        </td>
+      </tr>`;
+}
+
 // Pick an axis maximum and tick step that land on round dollar amounts ($250,
 // $500, $1,000 …) rather than arbitrary fractions of the data max, so the Y
 // labels read as real money.
@@ -491,7 +515,7 @@ export function renderWeeklyEmailHtml(summary, opts = {}) {
         <td style="padding:8px 0;font-size:13px;color:#111;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;">
           <strong>${money(c.amount)}</strong> <span style="color:#64748b;">(${c.pct.toFixed(0)}%)</span>
         </td>
-      </tr>`;
+      </tr>${c.transactions?.length ? uncatCategoryRows(c.transactions) : ''}`;
   }).join('');
 
   const merchRows = topMerchants.map(m => `

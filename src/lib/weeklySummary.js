@@ -552,6 +552,15 @@ export function buildWeeklySummary({ transactions, start, end, asOf = end, accou
     .sort((a, b) => b[1] - a[1])
     .slice(0, 5)
     .map(([name, amount]) => ({ name, amount, pct: expenseTotal ? (amount / expenseTotal) * 100 : 0 }));
+  // Uncategorized says nothing on its own: list what's in it, biggest first —
+  // exactly the expenses its bar adds up.
+  const uncatTop = topCategories.find(c => c.name === 'Uncategorized');
+  if (uncatTop) {
+    uncatTop.transactions = inRange
+      .filter(t => t.amount < 0 && (t.category || 'Uncategorized') === 'Uncategorized')
+      .sort((a, b) => a.amount - b.amount)
+      .map(t => ({ date: t.date, description: t.description, account: t.account, amount: t.amount }));
+  }
 
   // Top merchants by total spend (sum of absolute expense amounts)
   const byMerch = new Map();

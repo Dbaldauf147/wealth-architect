@@ -138,3 +138,25 @@ describe('monthSoFar', () => {
     expect(s.monthSoFar.commissionsKnown).toBe(false);
   });
 });
+
+describe('buildWeeklySummary — what Uncategorized is made of', () => {
+  const t = (date, amount, category, description) => ({ date, amount, category, description, account: 'Chase' });
+  const txns = [
+    t('2026-08-25', -120, '', 'MYSTERY ONE'),
+    t('2026-08-26', -57.37, 'Uncategorized', 'MYSTERY TWO'),
+    t('2026-08-27', 15, '', 'A refund, not spending'),
+    t('2026-08-27', -65.92, 'Groceries', 'Trader Joes'),
+    t('2026-08-10', -999, '', 'Outside the week'),
+  ];
+  const s = buildWeeklySummary({ transactions: txns, start: new Date(2026, 7, 24), end: new Date(2026, 7, 30, 23, 59, 59) });
+  const uncat = s.topCategories.find(c => c.name === 'Uncategorized');
+
+  it('carries the expenses its bar adds up, biggest first', () => {
+    expect(uncat.transactions.map(x => x.description)).toEqual(['MYSTERY ONE', 'MYSTERY TWO']);
+    expect(uncat.transactions.reduce((sum, x) => sum - x.amount, 0)).toBeCloseTo(uncat.amount);
+  });
+
+  it('leaves the other categories as they were', () => {
+    expect(s.topCategories.find(c => c.name === 'Groceries').transactions).toBeUndefined();
+  });
+});
