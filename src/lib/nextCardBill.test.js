@@ -63,7 +63,11 @@ describe('weekly email next-card-bill block', () => {
     expect(i).toBeGreaterThan(-1);
     expect(i).toBeLessThan(html.indexOf('Uncategorized') === -1 ? html.indexOf('Everything categorized') : html.indexOf('Uncategorized'));
     expect(html).toContain('$1,234.56');
-    expect(html).toContain('Due Saturday, November 14');
+    // The due date, statement note, account line and paycheck caveat were taken out.
+    expect(html).not.toContain('Due Saturday');
+    expect(html).not.toContain('statement closed');
+    expect(html).not.toContain('Not counting paychecks');
+    expect(html).not.toContain(' · as of ');
     expect(html).toContain('$5,000.00');
     expect(html).toContain('$3,765.44');
   });

@@ -351,22 +351,14 @@ function renderRangeSparklineSvg(item) {
    summarizeNextCardBill() output (src/lib/nextCardBill.js), or null. */
 function renderNextCardBill(bill) {
   if (!bill || !bill.cards || !bill.cards.length) return '';
-  const when = bill.daysAway === 0 ? 'today' : bill.daysAway === 1 ? 'tomorrow' : `in ${bill.daysAway} days`;
-  const dueDate = emailDate(bill.dateKey);
-  const dueLong = dueDate
-    ? dueDate.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
-    : bill.dateKey;
   const label = 'font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#64748b;';
   const big = 'font-size:26px;font-weight:800;color:#111;font-variant-numeric:tabular-nums;line-height:1.2;';
   const sub = 'font-size:12px;color:#64748b;margin-top:4px;';
 
-  const cardLines = bill.cards.map(c => {
-    const note = c.statementClosed
-      ? 'statement closed, so this is the amount due'
-      : `statement still open${c.statementCloseKey ? ` until ${dayMonth(c.statementCloseKey)}` : ''}, so it may still grow`;
-    const amount = bill.cards.length > 1 ? ` <strong style="color:#111;">${money(c.amount)}</strong>` : '';
-    return `<div style="${sub}"><strong style="color:#334155;">${escapeHtml(c.name)}</strong>${amount} · ${note}</div>`;
-  }).join('');
+  // Only a bill split across cards lists them, so the total can be told apart.
+  const cardLines = bill.cards.length > 1 ? bill.cards.map(c =>
+    `<div style="${sub}"><strong style="color:#334155;">${escapeHtml(c.name)}</strong> <strong style="color:#111;">${money(c.amount)}</strong></div>`,
+  ).join('') : '';
 
   const hasChecking = bill.checking && bill.leftAfter != null;
   const leftColor = !hasChecking ? '#111' : bill.leftAfter < 0 ? '#b91c1c' : '#16a34a';
@@ -374,12 +366,11 @@ function renderNextCardBill(bill) {
               <td width="33%" valign="top" style="padding:0 8px;">
                 <div style="${label}">Checking now</div>
                 <div style="${big}">${money(bill.checking.balance)}</div>
-                <div style="${sub}">${escapeHtml(bill.checking.name)}${bill.checking.updated ? ` · as of ${escapeHtml(bill.checking.updated)}` : ''}</div>
               </td>
               <td width="33%" valign="top" style="padding-left:8px;">
                 <div style="${label}">Left after payment</div>
                 <div style="${big}color:${leftColor};">${money(bill.leftAfter)}</div>
-                <div style="${sub}">${bill.leftAfter < 0 ? `Short by ${money(-bill.leftAfter)}` : 'Not counting paychecks that land before then'}</div>
+                ${bill.leftAfter < 0 ? `<div style="${sub}">Short by ${money(-bill.leftAfter)}</div>` : ''}
               </td>` : `
               <td width="66%" valign="top" style="padding-left:8px;">
                 <div style="${sub}">The checking account wasn't found in the Balances sheet, so the amount left can't be shown.</div>
@@ -406,7 +397,6 @@ function renderNextCardBill(bill) {
               <td width="34%" valign="top" style="padding-right:8px;">
                 <div style="${label}">Next card bill</div>
                 <div style="${big}">${money(bill.total)}</div>
-                <div style="${sub}"><strong style="color:#334155;">Due ${escapeHtml(dueLong)}</strong> · ${when}</div>
                 ${cardLines}
               </td>${checkingCells}
             </tr>
@@ -618,8 +608,7 @@ export function renderWeeklyEmailHtml(summary, opts = {}) {
     <tr>
       <td style="padding:0 28px 20px;">
         <div style="border-top:1px solid #e2e8f0;padding-top:20px;">
-          <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#64748b;margin-bottom:4px;">Above Normal Range</div>
-          <div style="font-size:12px;color:#64748b;margin-bottom:14px;">Categories spending more in the last 30 days than their usual range (the average of the three 30-day periods before it, ±25%).</div>
+          <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#64748b;margin-bottom:14px;">Above Normal Range</div>
           ${aboveRange.map((item, i) => `
           <table role="presentation" width="100%" style="border-collapse:collapse;margin-bottom:14px;">
             <tr>
