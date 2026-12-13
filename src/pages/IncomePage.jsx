@@ -81,18 +81,20 @@ function monthsSpanned(transactions, today) {
   return monthKeysEnding(last, (ly - fy) * 12 + (lm - fm) + 1);
 }
 
-// Commissions lives here as a tab: it's the other half of the paycheck.
+// Commissions lives here as a tab, the primary one: it's the other half of
+// the paycheck, and the half that moves.
 const TABS = [
-  { id: 'income', label: 'Income' },
   { id: 'commissions', label: 'Commissions' },
+  { id: 'income', label: 'Income' },
 ];
 
 // Each tab has its own address (#income, #commissions), so a reload, a link
-// or the sidebar's Income item always lands on the tab it names.
+// or a link always lands on the tab it names. The sidebar's Income item opens
+// #commissions.
 function openTab(id) { window.location.hash = id; }
 
-export function IncomePage({ initialTab = 'income' }) {
-  const tab = TABS.some(t => t.id === initialTab) ? initialTab : 'income';
+export function IncomePage({ initialTab = TABS[0].id }) {
+  const tab = TABS.some(t => t.id === initialTab) ? initialTab : TABS[0].id;
   return (
     <div className={styles.wrap}>
       <div className={styles.tabs} role="tablist" aria-label="Income and commissions">
