@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useMemo, useState } from 'react';
 import { useData, useDataActions } from '../contexts/DataContext';
-import { buildCardSchedule } from '../lib/cardSchedule';
+import { buildCardSchedule, projectLaterPayments } from '../lib/cardSchedule';
+import { detectRent, projectRent, rentDetail } from '../lib/rentCalendar';
 import { detectPaychecks, projectPaychecks, paycheckDetail } from '../lib/upcomingCash';
 import { payerKey } from '../lib/income';
 import { postedDate } from '../lib/monthFor';
@@ -93,6 +94,8 @@ const CARD_COLORS = [
 
 // calendarColors key for paycheck chips; card names are the other keys.
 const PAYCHECK_COLOR_KEY = '__paycheck';
+const RENT_TOGGLE_KEY = 'wa-calendar-rent';
+const RENT_COLOR = '#64748b';
 const DEFAULT_PAYCHECK_COLOR = '#16a34a';
 
 /* A legend swatch that is also a color picker. The native input sits over
@@ -269,6 +272,9 @@ export function CardsPage() {
   const hsa = useHsa();
   const [scheduleView, setScheduleView] = useState('calendar');
   const [calendarOffset, setCalendarOffset] = useState(0); // 2-month window shift, in months
+  // Net rent on the calendar: off until asked for, and remembered.
+  const [showRent, setShowRent] = useState(() => { try { return localStorage.getItem(RENT_TOGGLE_KEY) === '1'; } catch { return false; } });
+  const toggleRent = () => setShowRent(v => { try { localStorage.setItem(RENT_TOGGLE_KEY, v ? '0' : '1'); } catch { /* ignore */ } return !v; });
   const [expanded, setExpanded] = useState(() => new Set());
   const [expandedLookback, setExpandedLookback] = useState(() => new Set());
   const [renamingCard, setRenamingCard] = useState(null);
@@ -810,6 +816,12 @@ export function CardsPage() {
   // the user can cycle back through history (or forward); offset 0 is the
   // default current + next month. Past cells show actual payments pulled from
   // history (solid chips); the projected next payment shows as a dashed chip.
+  // Rent paid less rent received, by month (lib/rentCalendar).
+  const rent = useMemo(
+    () => (transactions?.length ? detectRent({ transactions, today: new Date() }) : null),
+    [transactions],
+  );
+
   const calendarMonths = useMemo(() => {
     const now = new Date();
     const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -840,6 +852,7 @@ export function CardsPage() {
           isToday: sameDay(cellDate, now),
           payments: [],
           paychecks: [],
+          rent: [],
         };
         cells.push(cell);
         if (inMonth) cellIndex.set(cellKey(cellDate), cell);
@@ -855,6 +868,7 @@ export function CardsPage() {
       });
     }
 
+    const windowEnd = months[months.length - 1].cells.filter(c => c.inMonth).pop().date;
     for (const s of schedule) {
       // Actual historical payments (on or before today).
       for (const p of s.payments || []) {
@@ -866,6 +880,20 @@ export function CardsPage() {
       if (s.nextPaymentDate) {
         const cell = cellIndex.get(cellKey(s.nextPaymentDate));
         if (cell) cell.payments.push({ card: s.card, color: s.color, amount: s.estimatedNextAmount, actual: false });
+      }
+      // And the ones after it, through the end of the window, at the card's
+      // typical bill — their statements haven't closed (or started) yet.
+      for (const p of projectLaterPayments(s, windowEnd)) {
+        const cell = cellIndex.get(cellKey(p.date));
+        if (cell) cell.payments.push({ card: s.card, color: s.color, amount: p.amount, actual: false, typical: true });
+      }
+    }
+
+    if (showRent && rent) {
+      const windowStart = months[0].cells.find(c => c.inMonth).date;
+      for (const r of projectRent(rent, windowStart, windowEnd, now)) {
+        const cell = cellIndex.get(cellKey(r.date));
+        if (cell) cell.rent.push(r);
       }
     }
 
@@ -889,8 +917,7 @@ export function CardsPage() {
       // Projected from the start of this month, so a payday that's gone by
       // without its deposit showing up still shows — as overdue, not as nothing.
       // A month whose deposit already landed (on any day) isn't projected.
-      const last = months[months.length - 1].cells.filter(c => c.inMonth).pop().date;
-      for (const p of projectPaychecks(paychecks, new Date(now.getFullYear(), now.getMonth(), 1), last)) {
+      for (const p of projectPaychecks(paychecks, new Date(now.getFullYear(), now.getMonth(), 1), windowEnd)) {
         const cell = cellIndex.get(cellKey(p.date));
         // Already landed today? Then the solid chip is enough.
         if (!cell || cell.paychecks.some(x => x.actual && x.payer === p.payer)) continue;
@@ -902,7 +929,7 @@ export function CardsPage() {
       }
     }
     return months;
-  }, [schedule, calendarOffset, paychecks, transactions]);
+  }, [schedule, calendarOffset, paychecks, transactions, showRent, rent]);
 
   // Color legend for the calendar — every card with payment activity, so it
   // stays stable as the user navigates the month window.
@@ -1444,7 +1471,7 @@ export function CardsPage() {
               <span className="material-symbols-outlined" style={{ fontSize: 20 }}>chevron_right</span>
             </button>
           </div>
-          {(calendarLegend.length > 0 || paychecks.length > 0) && (
+          {(calendarLegend.length > 0 || paychecks.length > 0 || rent) && (
             <div className={styles.calendarLegend}>
               {paychecks.length > 0 && (
                 <div className={styles.legendItem}>
@@ -1470,6 +1497,19 @@ export function CardsPage() {
                   <span className={styles.legendLabel} title={cardNumberTitle(s.card)}>{displayName(s.card)}</span>
                 </div>
               ))}
+              {rent && (
+                <button
+                  type="button"
+                  className={`${styles.rentToggle} ${showRent ? styles.rentToggleOn : ''}`}
+                  aria-pressed={showRent}
+                  onClick={toggleRent}
+                  data-testid="calendar-rent-toggle"
+                  title={showRent ? 'Hide rent' : `Show rent: ${fmt(rent.paid)} paid${rent.received ? ` − ${fmt(rent.received)} received` : ''} = ${fmt(rent.paid - rent.received)} net a month`}
+                >
+                  <span className="material-symbols-outlined">{showRent ? 'check_box' : 'check_box_outline_blank'}</span>
+                  Rent (net)
+                </button>
+              )}
               <span style={{ fontSize: 11, color: 'var(--color-text-tertiary)' }}>Click a color to change it</span>
             </div>
           )}
@@ -1505,9 +1545,20 @@ export function CardsPage() {
                             key={pi}
                             className={p.actual ? styles.calendarChip : `${styles.calendarChip} ${styles.calendarChipProjected}`}
                             style={p.actual ? { background: p.color } : { color: p.color, borderColor: p.color }}
-                            title={`${displayName(p.card)} — ${fmt(p.amount)} ${p.actual ? 'paid' : 'projected'} on ${fmtDate(c.date)}`}
+                            title={`${displayName(p.card)} — ${fmt(p.amount)} ${p.actual ? 'paid' : 'projected'} on ${fmtDate(c.date)}${p.typical ? '\nIts usual bill (median of the last 3 payments) — that statement hasn’t closed yet.' : ''}`}
                           >
                             {fmt(p.amount)}
+                          </div>
+                        ))}
+                        {c.inMonth && c.rent.map((r, ri) => (
+                          <div
+                            key={`rent${ri}`}
+                            data-testid="calendar-rent"
+                            className={r.actual ? styles.calendarChip : `${styles.calendarChip} ${styles.calendarChipProjected}`}
+                            style={r.actual ? { background: RENT_COLOR } : { color: RENT_COLOR, borderColor: RENT_COLOR }}
+                            title={`Rent for ${new Date(Number(r.key.slice(0, 4)), Number(r.key.slice(5)) - 1, 1).toLocaleDateString('en-US', { month: 'long' })} — ${r.actual ? 'paid' : 'due'} ${fmtDate(c.date)}\n${rentDetail(r, fmt)}`}
+                          >
+                            Rent {fmt(r.net)}
                           </div>
                         ))}
                       </div>

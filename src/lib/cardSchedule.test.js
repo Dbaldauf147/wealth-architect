@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildCardSchedule } from './cardSchedule.js';
+import { buildCardSchedule, projectLaterPayments } from './cardSchedule.js';
 
 const CARD = 'CHASE SAPPHIRE RESERVE (1947)';
 const cards = [{ name: CARD }];
@@ -236,5 +236,25 @@ describe('buildCardSchedule — a closing day the user set', () => {
   it('only honours a day set for this card', () => {
     const s = buildCardSchedule({ cards, transactions: ledger, asOf, closeDays: { 'SOME OTHER CARD (0000)': 2 } })[0];
     expect(s.windowSource).not.toBe('closeDay');
+  });
+});
+
+describe('projectLaterPayments — the bills after the next one', () => {
+  // Paid on the 12th every month, $1,000–$3,000.
+  const txns = [
+    pay('2026-08-12', 1000), pay('2026-09-12', 3000), pay('2026-10-12', 2000), pay('2026-11-12', 2500),
+    buy('2026-11-20', -700),
+  ];
+  const s = only(txns, new Date(2026, 11, 1));
+
+  it('rolls the card\'s own day forward, at its typical bill', () => {
+    expect(s.nextPaymentDate).toEqual(new Date(2026, 11, 12));
+    const later = projectLaterPayments(s, new Date(2027, 1, 28));
+    expect(later.map(p => [p.date.getMonth() + 1, p.date.getDate()])).toEqual([[1, 12], [2, 12]]);
+    expect(later.every(p => p.amount === 2500)).toBe(true);   // median of 3000, 2000, 2500
+  });
+
+  it('is empty without a next payment to roll from', () => {
+    expect(projectLaterPayments(only([buy('2026-11-20', -700)], new Date(2026, 11, 1)), new Date(2027, 1, 28))).toEqual([]);
   });
 });
