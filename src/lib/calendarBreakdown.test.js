@@ -137,3 +137,20 @@ describe('cardFollowingBreakdown', () => {
     expect(summary.rows).toContainEqual(['Ties out', 'Yes']);
   });
 });
+
+describe('confidence on the breakdown', () => {
+  it('something that happened is 100%, and the workbook says so', () => {
+    const b = paycheckPaidBreakdown({ payer: 'Summit', date: d(2026, 11, 30), txns: [{ date: '11/30/2026', amount: 100, description: 'x' }] });
+    expect(b.confidence).toEqual({ pct: 100, actual: true });
+    const [summary] = breakdownSheets(b);
+    expect(summary.rows).toContainEqual(['Confidence', '100%']);
+  });
+  it('a projection carries the figure it was given, or says there isn’t enough history', () => {
+    const slot = { basis: [], confidence: { pct: 83, hits: 10, n: 12 } };
+    const b = paycheckProjectedBreakdown({ payer: 'Summit', date: d(2026, 12, 15), amount: 2664, slot });
+    expect(b.confidence.pct).toBe(83);
+    expect(b.confidenceText).toBe('10 of the last 12 paychecks from this payer came within 10% (or $25) of what this method would have projected.');
+    const none = paycheckProjectedBreakdown({ payer: 'Summit', date: d(2026, 12, 15), amount: 2664, slot: { basis: [], confidence: null } });
+    expect(breakdownSheets(none)[0].rows).toContainEqual(['Confidence', 'Not enough history']);
+  });
+});

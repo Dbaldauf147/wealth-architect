@@ -18,6 +18,10 @@
    Pure: no React, no DOM. */
 
 import { parseTxnDate } from './monthFor.js';
+import { ACTUAL, score, rentTrials, describeConfidence } from './forecastConfidence.js';
+
+const BILLS = 'bills on this card';
+const withConfidence = (b, confidence, noun) => ({ ...b, confidence, confidenceText: describeConfidence(confidence, noun) });
 
 const round2 = n => Math.round(n * 100) / 100;
 const money = n => `$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -64,7 +68,7 @@ export function cardPaidBreakdown({ card, label, date, amount, history }) {
       : Math.abs(total - b.figure) <= 0.01
         ? 'These charges add up to the payment.'
         : `These charges come to ${money(total)}, ${money(b.figure - total)} ${total < b.figure ? 'under' : 'over'} the payment (interest, fees or a charge not in your transactions).`;
-  return b;
+  return withConfidence(b, ACTUAL, BILLS);
 }
 
 /** The next bill: the charges on the statement feeding it, so far. */
@@ -74,13 +78,13 @@ export function cardNextBreakdown({ entry, label }) {
   const window = entry.statementFrom && entry.statementClose
     ? ` (${short(entry.statementFrom)} – ${short(entry.statementClose)})`
     : '';
-  return {
+  return withConfidence({
     kind: 'card', title: label || entry.card, date: entry.nextPaymentDate, figure: round2(entry.estimatedNextAmount),
     status: 'Projected', basis: 'items', lines,
     note: entry.statementClosed
       ? `The charges on the statement this payment covers${window}. It has closed, so this is the bill.`
       : `The charges on the statement this payment covers${window}, so far. More can land before it closes.`,
-  };
+  }, entry.nextConfidence, BILLS);
 }
 
 /**
@@ -99,27 +103,27 @@ export function cardFollowingBreakdown({ entry, label }) {
       category: 'Estimate', account: '', amount: f.rest,
     });
   }
-  return {
+  return withConfidence({
     kind: 'card', title: label || entry.card, date: f.date, figure: f.amount,
     status: f.rest > 0 ? 'Projected (so far + estimate)' : 'Projected', basis: 'items', lines,
     note: `${money(f.soFar)} charged so far on the statement it pays (${short(f.statementFrom)} – ${short(f.statementClose)}), plus ~${money(f.rest)} for the ${f.daysLeft} days left, at your pace on this card over ${f.paceFrom}.`,
-  };
+  }, f.confidence, BILLS);
 }
 
 /** A later bill at the card's usual amount: the last three payments it's the median of. */
 export function cardTypicalBreakdown({ entry, label, date, amount }) {
   const recent = (entry.payments || []).slice(-3);
-  return {
+  return withConfidence({
     kind: 'card', title: label || entry.card, date, figure: round2(amount), status: 'Projected (usual bill)', basis: 'history',
     lines: recent.map(p => ({ date: p.date, description: 'Payment', category: 'Credit card payment', account: entry.card, amount: round2(p.amount) })),
     note: `The middle of the last ${recent.length} payments. That statement hasn’t opened yet, so there are no charges to list.`,
-  };
+  }, entry.typicalConfidence, BILLS);
 }
 
 /** A deposit that landed. */
 export function paycheckPaidBreakdown({ payer, date, txns }) {
   const lines = byDate((txns || []).map(t => txnLine(t, Number(t.amount))));
-  return { kind: 'paycheck', title: payer, date, figure: linesTotal({ lines }), status: 'Deposited', basis: 'items', lines, note: '' };
+  return withConfidence({ kind: 'paycheck', title: payer, date, figure: linesTotal({ lines }), status: 'Deposited', basis: 'items', lines, note: '' }, ACTUAL, 'paychecks');
 }
 
 /** A paycheck still to come: the recent deposits its amount comes from. */
@@ -127,7 +131,10 @@ export function paycheckProjectedBreakdown({ payer, date, amount, slot, detail }
   const lines = byDate((slot?.basis || []).map(r => ({
     date: r.date, description: r.description || payer, category: r.category || '', account: r.account || '', amount: round2(r.amount),
   })));
-  return { kind: 'paycheck', title: payer, date, figure: round2(amount), status: 'Expected', basis: 'history', lines, note: detail || '' };
+  return withConfidence(
+    { kind: 'paycheck', title: payer, date, figure: round2(amount), status: 'Expected', basis: 'history', lines, note: detail || '' },
+    slot?.confidence ?? null, 'paychecks from this payer',
+  );
 }
 
 /**
@@ -147,20 +154,20 @@ export function rentBreakdown({ rent, ev, monthName }) {
     if (ev.receivedExpected) {
       lines.push({ date: null, description: 'Rent received — not in yet (usual amount)', category: 'Rent', account: '', amount: round2(-ev.received) });
     }
-    return {
+    return withConfidence({
       kind: 'rent', title, date: ev.date, figure: round2(ev.net), status: 'Paid', basis: 'items', lines: byDate(lines),
       note: ev.receivedExpected ? 'Rent received hasn’t come in yet, so its usual amount stands in.' : 'Rent paid less rent received.',
-    };
+    }, ev.receivedExpected ? score(rentTrials(rent.months)) : ACTUAL, 'months of rent');
   }
   const recent = [...rent.months.entries()].filter(([, v]) => v.paid > 0).sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-3);
   const lines = recent.flatMap(([, mo]) => [
     ...mo.paidRows.map(r => (r.txn ? txnLine(r.txn, r.amount) : { date: r.date, description: 'Rent paid', category: 'Rent', account: '', amount: round2(r.amount) })),
     ...mo.receivedRows.map(r => (r.txn ? txnLine(r.txn, -r.amount) : { date: r.date, description: 'Rent received', category: 'Rent', account: '', amount: round2(-r.amount) })),
   ]);
-  return {
+  return withConfidence({
     kind: 'rent', title, date: ev.date, figure: round2(ev.net), status: 'Due', basis: 'history', lines: byDate(lines),
     note: `The usual rent paid (${money(ev.paid)}) less the usual rent received (${money(ev.received)}): the middle of the last ${recent.length} months, which are listed here.`,
-  };
+  }, score(rentTrials(rent.months)), 'months of rent');
 }
 
 /** The workbook: a summary sheet, then the lines with a running total. */
@@ -185,6 +192,10 @@ export function breakdownSheets(b) {
   if (items) {
     summary.push(['Lines total', running]);
     summary.push(['Ties out', Math.abs(running - b.figure) <= 0.01 ? 'Yes' : 'No']);
+  }
+  if (b.confidenceText) {
+    summary.push(['Confidence', b.confidence ? `${b.confidence.pct}%` : 'Not enough history']);
+    summary.push(['Confidence basis', b.confidenceText]);
   }
   if (b.note) summary.push(['Note', b.note]);
   return [

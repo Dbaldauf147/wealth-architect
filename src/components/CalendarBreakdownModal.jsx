@@ -5,6 +5,9 @@ import styles from './CalendarBreakdownModal.module.css';
 
 const money = n => `${n < 0 ? '−' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const day = d => (d ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—');
+// Green when it's usually right, amber when it's a coin-flip-ish, red when
+// it usually misses; grey with no figure.
+const tone = c => (!c ? 'toneNone' : c.pct >= 80 ? 'toneHigh' : c.pct >= 50 ? 'toneMid' : 'toneLow');
 const KIND = { card: 'Card payment', paycheck: 'Paycheck', rent: 'Rent (net)' };
 
 /* The line items behind one Payment Calendar chip, with an Excel download.
@@ -32,6 +35,14 @@ export function CalendarBreakdownModal({ breakdown: b, onClose, privacy = false 
               <b>{show(b.figure)}</b> on {day(b.date)}
               {b.note && <> · {b.note}</>}
             </div>
+            {b.confidenceText && (
+              <div className={styles.confidence} data-testid="calendar-breakdown-confidence">
+                <span className={`${styles.confidencePill} ${styles[tone(b.confidence)]}`}>
+                  {b.confidence ? `${b.confidence.pct}% confidence` : 'Confidence: not enough history'}
+                </span>
+                <span className={styles.confidenceText}>{b.confidenceText}</span>
+              </div>
+            )}
           </div>
           <div className={styles.actions}>
             <button
