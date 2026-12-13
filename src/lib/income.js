@@ -344,6 +344,8 @@ export function computeIncome({ transactions, incomeCategories, monthKeys, today
       cadence,
       nextExpected,
       accounts: [...new Set(p.rows.map(r => r.t.account).filter(Boolean))],
+      // Paid through payroll (base + commission) rather than "other income".
+      payroll: p.rows.some(r => splitOf.has(r.t)),
     };
   }).sort((a, b) => b.total - a.total);
 
@@ -387,6 +389,7 @@ export function computeIncome({ transactions, incomeCategories, monthKeys, today
     payers: payerList,
     deposits: [...income].sort((a, b) => b.date - a.date).map(r => ({
       date: r.date, description: r.t.description, source: sourceOf(r), account: r.t.account, amount: r.amount,
+      payroll: splitOf.has(r.t),
     })),
     credits: {
       total: round2(credits.reduce((s, r) => s + r.amount, 0)),

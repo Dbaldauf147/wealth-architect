@@ -63,6 +63,14 @@ describe('computeIncome', () => {
     expect(m['2026-06'].lastYear).toBe(1900);
   });
 
+  it('marks payroll deposits and payers apart from other income', () => {
+    const other = r.deposits.filter(x => !x.payroll);
+    expect(other.map(x => x.source).sort()).toEqual([...Array(6).fill('Income › Rent'), 'Tax Refund/Payment']);
+    expect(r.deposits.filter(x => x.payroll).every(x => x.source === 'Paycheck')).toBe(true);
+    expect(r.payers.find(p => p.source === 'Paycheck').payroll).toBe(true);
+    expect(r.payers.find(p => p.source === 'Income › Rent').payroll).toBe(false);
+  });
+
   it('falls back to Cash Flow\'s income categories when the bucket is empty', () => {
     const fb = computeIncome({ transactions: ledger(), incomeCategories: [], monthKeys: keys, today });
     expect(fb.summary.usingDefaults).toBe(true);
