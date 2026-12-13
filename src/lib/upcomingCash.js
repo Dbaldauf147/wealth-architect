@@ -28,6 +28,8 @@ const MOVING = new Set(['transfer', 'credit card payment', 'credit card payments
 const RECENT = 3;
 // A deposit smaller than this isn't a paycheck (dividends, interest, cashback).
 const MIN_PAYCHECK = 100;
+// A twice-a-month deposit this early in a month is the previous month-end's.
+const LATE_DAYS = 3;
 const round2 = n => Math.round(n * 100) / 100;
 const startOfDay = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const daysIn = (y, m) => new Date(y, m + 1, 0).getDate();
@@ -133,13 +135,19 @@ export function detectPaychecks({ transactions, incomeCategories, today = new Da
     const account = mode(rows.map(r => r.account));
 
     if (cadence.label === 'twice a month' || cadence.label === 'monthly') {
-      // Split by half of the month: each half is its own deposit.
-      const halves = cadence.label === 'monthly' ? [rows] : [rows.filter(r => r.date.getDate() <= 20), rows.filter(r => r.date.getDate() > 20)];
+      // Split by half of the month: each half is its own deposit. A twice-a-
+      // month deposit in the first few days is the month before's end-of-month
+      // pay posting late (Nov 30's paycheck on Dec 1), not this month's 15th —
+      // read as the 15th it would stand in for one and hide the real one.
+      const twice = cadence.label === 'twice a month';
+      const late = r => twice && r.date.getDate() <= LATE_DAYS;
+      for (const r of rows) r.payMonth = late(r) ? new Date(r.date.getFullYear(), r.date.getMonth() - 1, 1) : new Date(r.date.getFullYear(), r.date.getMonth(), 1);
+      const halves = twice ? [rows.filter(r => r.date.getDate() <= 20 && !late(r)), rows.filter(r => r.date.getDate() > 20 || late(r))] : [rows];
       const slots = [];
       for (const h of halves) {
         if (h.length < 2) continue;
         // Month-end payroll: most deposits within the last few days of their month.
-        const nearEnd = h.filter(r => daysIn(r.date.getFullYear(), r.date.getMonth()) - r.date.getDate() <= 3).length;
+        const nearEnd = h.filter(r => late(r) || daysIn(r.date.getFullYear(), r.date.getMonth()) - r.date.getDate() <= 3).length;
         const lastDay = nearEnd / h.length >= 0.6;
         // The usual day; on a tie, the later one — weekend shifts only ever move pay earlier.
         const day = lastDay ? null : modeLatest(h.map(r => r.date.getDate()));
@@ -180,7 +188,8 @@ export function projectPaychecks(paychecks, today, until) {
       for (let y = t0.getFullYear(), m = t0.getMonth(); new Date(y, m, 1) <= until;) {
         const d = slotDate(slot, y, m);
         // This month's deposit already landed, or the date's gone by.
-        const already = slot.last.date.getFullYear() === y && slot.last.date.getMonth() === m;
+        const paid = slot.last.payMonth || slot.last.date;
+        const already = paid.getFullYear() === y && paid.getMonth() === m;
         if (!already && d >= t0 && d <= until) out.push({ date: d, payer: p.payer, account: p.account, slot, amount: slot.amount });
         if (++m > 11) { m = 0; y++; }
       }
