@@ -83,13 +83,36 @@ export function cardNextBreakdown({ entry, label }) {
   };
 }
 
+/**
+ * The bill after the next one: the charges on its statement (open now) so far,
+ * and one estimated line for the days left at the card's recent pace.
+ * @param entry  a buildCardSchedule entry with `following`
+ */
+export function cardFollowingBreakdown({ entry, label }) {
+  const f = entry.following;
+  const short = d => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const lines = byDate(f.charges.map(t => txnLine(t, -Number(t.amount))));
+  if (f.rest > 0) {
+    lines.push({
+      date: null,
+      description: `Estimate: ${f.daysLeft} day${f.daysLeft === 1 ? '' : 's'} left at ${money(f.pace)} a day`,
+      category: 'Estimate', account: '', amount: f.rest,
+    });
+  }
+  return {
+    kind: 'card', title: label || entry.card, date: f.date, figure: f.amount,
+    status: f.rest > 0 ? 'Projected (so far + estimate)' : 'Projected', basis: 'items', lines,
+    note: `${money(f.soFar)} charged so far on the statement it pays (${short(f.statementFrom)} – ${short(f.statementClose)}), plus ~${money(f.rest)} for the ${f.daysLeft} days left, at your pace on this card over ${f.paceFrom}.`,
+  };
+}
+
 /** A later bill at the card's usual amount: the last three payments it's the median of. */
 export function cardTypicalBreakdown({ entry, label, date, amount }) {
   const recent = (entry.payments || []).slice(-3);
   return {
     kind: 'card', title: label || entry.card, date, figure: round2(amount), status: 'Projected (usual bill)', basis: 'history',
     lines: recent.map(p => ({ date: p.date, description: 'Payment', category: 'Credit card payment', account: entry.card, amount: round2(p.amount) })),
-    note: `The middle of the last ${recent.length} payments. That statement hasn’t opened or closed yet, so there are no charges to list.`,
+    note: `The middle of the last ${recent.length} payments. That statement hasn’t opened yet, so there are no charges to list.`,
   };
 }
 

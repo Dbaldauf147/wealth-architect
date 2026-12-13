@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  cardPaidBreakdown, cardNextBreakdown, cardTypicalBreakdown, paycheckPaidBreakdown,
+  cardPaidBreakdown, cardNextBreakdown, cardTypicalBreakdown, cardFollowingBreakdown, paycheckPaidBreakdown,
   paycheckProjectedBreakdown, rentBreakdown, breakdownSheets, breakdownFilename, linesTotal,
 } from './calendarBreakdown.js';
 import { detectRent, projectRent } from './rentCalendar.js';
@@ -110,5 +110,30 @@ describe('breakdownSheets', () => {
     const [, sheet] = breakdownSheets(b);
     expect(sheet.name).toBe('Based on');
     expect(sheet.rows.at(-1)).toEqual(['', '', '', 'Middle (median)', 2664, '']);
+  });
+});
+
+describe('cardFollowingBreakdown', () => {
+  const following = {
+    date: d(2027, 1, 26), statementFrom: d(2026, 12, 1), statementClose: d(2026, 12, 31), closed: false,
+    charges: [charge(d(2026, 12, 9), 120, 'Target'), charge(d(2026, 12, 2), 400, 'Amazon')],
+    soFar: 520, rest: 309.6, amount: 829.6, pace: 17.2, daysLeft: 18, paceFrom: 'the 90 days before this statement opened',
+  };
+  const b = cardFollowingBreakdown({ entry: { card: 'Amazon Prime Card', following }, label: 'Amazon Prime Card' });
+
+  it('lists the charges so far, then the estimate for the days left, adding up to the figure', () => {
+    expect(b.lines.map(l => [l.description, l.amount])).toEqual([
+      ['Amazon', 400], ['Target', 120], ['Estimate: 18 days left at $17.20 a day', 309.6],
+    ]);
+    expect(linesTotal(b)).toBe(829.6);
+    expect(b.figure).toBe(829.6);
+    expect(b.basis).toBe('items');
+    expect(b.note).toMatch(/^\$520\.00 charged so far .*Dec 1 – Dec 31.*~\$309\.60 for the 18 days left/);
+  });
+
+  it('exports the estimate as its own undated line, and ties out', () => {
+    const [summary, sheet] = breakdownSheets(b);
+    expect(sheet.rows.at(-2)).toEqual(['', 'Estimate: 18 days left at $17.20 a day', 'Estimate', '', 309.6, 829.6]);
+    expect(summary.rows).toContainEqual(['Ties out', 'Yes']);
   });
 });
