@@ -62,11 +62,11 @@ export function detectRent({ transactions, today = new Date() }) {
     const amount = Math.abs(Number(t.amount));
     if (paid) {
       mo.paid += amount;
-      mo.paidRows.push({ date, amount, offset: Math.round((date - new Date(y, m, 1)) / DAY) });
+      mo.paidRows.push({ date, amount, offset: Math.round((date - new Date(y, m, 1)) / DAY), txn: t });
       if (!mo.lastPaid || date > mo.lastPaid) mo.lastPaid = date;
     } else {
       mo.received += amount;
-      mo.receivedRows.push({ date, amount });
+      mo.receivedRows.push({ date, amount, txn: t });
     }
   }
   const paidMonths = [...months.entries()].filter(([, v]) => v.paid > 0).sort((a, b) => (a[0] < b[0] ? -1 : 1));

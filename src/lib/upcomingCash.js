@@ -98,7 +98,7 @@ function readAmounts(rows) {
       changedFrom = { amount: round2(tail[tail.length - 1].amount), count: tail.length, until: tail[tail.length - 1].date };
     }
   }
-  return { amount, steady, count: recent.length, changedFrom, outliers };
+  return { amount, steady, count: recent.length, changedFrom, outliers, basis: recent };
 }
 
 /**
@@ -120,7 +120,7 @@ export function detectPaychecks({ transactions, incomeCategories, today = new Da
     if (!date || date < startOfDay(since) || date > today) continue;
     const k = payerKey(t.description);
     if (!groups.has(k)) groups.set(k, []);
-    groups.get(k).push({ date: startOfDay(date), amount, description: t.description, account: t.account });
+    groups.get(k).push({ date: startOfDay(date), amount, description: t.description, account: t.account, category: t.category });
   }
 
   const out = [];
