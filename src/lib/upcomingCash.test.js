@@ -44,6 +44,27 @@ describe('detectPaychecks', () => {
   });
 });
 
+describe('a month-end paycheck that posts on the 1st', () => {
+  // Nov 30's paycheck (with commission) lands Dec 1; Dec 15 is still to come.
+  const mid = [d(2026, 7, 15), d(2026, 8, 14), d(2026, 9, 15), d(2026, 10, 15), d(2026, 11, 13)].map(x => tx(x, 3293, 'Paycheck', PAY));
+  const end = [[d(2026, 7, 31), 4100], [d(2026, 8, 31), 4050], [d(2026, 9, 30), 4076], [d(2026, 10, 30), 3990], [d(2026, 12, 1), 5037]].map(([x, a]) => tx(x, a, 'Paycheck', PAY));
+  const now = d(2026, 12, 13);
+  const [p] = detectPaychecks({ transactions: [...mid, ...end], incomeCategories: ['Paycheck'], today: now });
+
+  it('counts it as November\'s month-end, not December\'s mid-month', () => {
+    const [m, e] = p.slots;
+    expect(m).toMatchObject({ label: 'mid-month', day: 15, amount: 3293 });
+    expect(m.last.date).toEqual(d(2026, 11, 13));
+    expect(e.lastDay).toBe(true);
+    expect(e.last.date).toEqual(d(2026, 12, 1));
+  });
+
+  it('still expects the 15th and the 31st of December', () => {
+    const out = projectPaychecks([p], d(2026, 12, 1), d(2026, 12, 31));
+    expect(out.map(x => [x.date.getDate(), x.amount])).toEqual([[15, 3293], [31, 4076]]);
+  });
+});
+
 describe('paycheck amounts that change', () => {
   // The real shape: the 15th was $2,852.35 to the cent through June, then
   // dropped and wobbles a little; the month end has a July bonus.
