@@ -827,7 +827,9 @@ export function CardsPage() {
     [transactions],
   );
 
-  const calendarMonths = useMemo(() => {
+  // The calendar's months, built from `offset` months ahead of this one. The
+  // summary above the tables reads the same build, so the two always agree.
+  const buildCalendar = useCallback((offset, includeRent) => {
     const now = new Date();
     const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const sameDay = (a, b) =>
@@ -839,7 +841,7 @@ export function CardsPage() {
     const months = [];
     const cellIndex = new Map(); // cellKey -> in-month cell, for fast slotting
     for (let m = 0; m < 2; m++) {
-      const monthDate = new Date(now.getFullYear(), now.getMonth() + calendarOffset + m, 1);
+      const monthDate = new Date(now.getFullYear(), now.getMonth() + offset + m, 1);
       const year = monthDate.getFullYear();
       const monthIdx = monthDate.getMonth();
       const firstDow = monthDate.getDay();
@@ -913,7 +915,7 @@ export function CardsPage() {
       }
     }
 
-    if (showRent && rent) {
+    if (includeRent && rent) {
       const windowStart = months[0].cells.find(c => c.inMonth).date;
       for (const r of projectRent(rent, windowStart, windowEnd, now)) {
         const cell = cellIndex.get(cellKey(r.date));
@@ -957,7 +959,14 @@ export function CardsPage() {
       }
     }
     return months;
-  }, [schedule, calendarOffset, paychecks, transactions, showRent, rent, paymentHistory, displayName]);
+  }, [schedule, paychecks, transactions, rent, paymentHistory, displayName]);
+  const calendarMonths = useMemo(() => buildCalendar(calendarOffset, showRent), [buildCalendar, calendarOffset, showRent]);
+  // This month and next, rent always in: money in against card bills and rent.
+  const summaryMonths = useMemo(() => buildCalendar(0, true), [buildCalendar]);
+  const [summarySpan, setSummarySpan] = useState(2);
+  // The two detail tables start closed.
+  const [showScheduleTable, setShowScheduleTable] = useState(false);
+  const [showHistoryTable, setShowHistoryTable] = useState(false);
 
   // The chip whose line items are open, as its breakdown.
   const [openBreakdown, setOpenBreakdown] = useState(null);
@@ -1617,9 +1626,12 @@ export function CardsPage() {
         <CalendarBreakdownModal breakdown={openBreakdown} privacy={privacyMode} onClose={() => setOpenBreakdown(null)} />
       )}
 
+      <CashSummary months={summaryMonths.slice(0, summarySpan)} span={summarySpan} setSpan={setSummarySpan} displayName={displayName} hasRent={!!rent} />
+
       {/* Per-card schedule table */}
       <div className={styles.matrixCard}>
-        <div className={styles.matrixTitle}>Card Payment Schedule</div>
+        <SectionToggle title="Card Payment Schedule" open={showScheduleTable} onToggle={() => setShowScheduleTable(v => !v)} testid="toggle-schedule-table" />
+        {showScheduleTable && (
         <table className={styles.matrixTable}>
           <thead>
             <tr>
@@ -1836,13 +1848,15 @@ export function CardsPage() {
             })}
           </tbody>
         </table>
+        )}
       </div>
 
       {/* Payment history — the schedule's question asked of every past payment.
           One row per payment, so a card whose actual runs over its estimate
           every month reads as a pattern rather than as one bad month. */}
       <div className={styles.matrixCard}>
-        <div className={styles.matrixTitle}>Payment History</div>
+        <SectionToggle title="Payment History" open={showHistoryTable} onToggle={() => setShowHistoryTable(v => !v)} testid="toggle-history-table" />
+        {showHistoryTable && (<>
         <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)', margin: '-4px 0 12px' }}>
           Every payment that has posted, newest first. Each figure downloads the charges behind it. A payment's statement is the cycle ending on the card's closing day — set it from the Statement column on Transactions.
         </div>
@@ -1969,6 +1983,7 @@ export function CardsPage() {
             })}
           </tbody>
         </table>
+        </>)}
       </div>
       </>)}
 
@@ -2061,6 +2076,122 @@ export function CardsPage() {
         </div>
       ))}
       </>)}
+    </div>
+  );
+}
+
+/* A detail table's title that opens and closes it. */
+function SectionToggle({ title, open, onToggle, testid }) {
+  return (
+    <button type="button" className={`${styles.matrixTitle} ${styles.sectionToggle}`} aria-expanded={open} onClick={onToggle} data-testid={testid}>
+      <span className="material-symbols-outlined" style={{ fontSize: 20 }}>{open ? 'expand_less' : 'expand_more'}</span>
+      {title}
+      {!open && <span className={styles.sectionToggleHint}>Show</span>}
+    </button>
+  );
+}
+
+/* This month (and next): every paycheck against every card bill and the net
+   rent, read off the same calendar build as the chips above, so the two can't
+   disagree. Each figure is what has happened plus what's still expected. */
+function CashSummary({ months, span, setSpan, displayName, hasRent }) {
+  const sums = months.map(m => {
+    const add = (acc, x) => { acc[x.actual ? 'done' : 'due'] += x.amount; return acc; };
+    const cells = m.cells.filter(c => c.inMonth);
+    const income = { done: 0, due: 0 };
+    const rent = { done: 0, due: 0, paid: 0, received: 0 };
+    const cards = new Map();
+    for (const c of cells) {
+      for (const p of c.paychecks) add(income, p);
+      for (const p of c.payments) {
+        if (!cards.has(p.card)) cards.set(p.card, { color: p.color, done: 0, due: 0 });
+        add(cards.get(p.card), p);
+      }
+      for (const r of c.rent) {
+        add(rent, { actual: r.actual, amount: r.net });
+        rent.paid += r.paid;
+        rent.received += r.received;
+      }
+    }
+    const cardTotal = [...cards.values()].reduce((s, x) => s + x.done + x.due, 0);
+    const out = cardTotal + rent.done + rent.due;
+    return { label: m.label, income, cards, rent, out, left: income.done + income.due - out };
+  });
+  const cardNames = [...new Set(sums.flatMap(x => [...x.cards.keys()]))];
+  const total = key => sums.reduce((s, x) => s + key(x), 0);
+  const both = span > 1;
+  const cell = (v, due) => (
+    <td className={styles.summaryNum}>
+      {fmt(v)}
+      {due > 0.5 && <div className={styles.summaryDue}>{fmt(due)} to come</div>}
+    </td>
+  );
+  const left = total(x => x.left);
+
+  return (
+    <div className={styles.matrixCard} data-testid="cash-summary">
+      <div className={styles.summaryHead}>
+        <div>
+          <div className={styles.matrixTitle} style={{ padding: 0 }}>Income vs. card bills &amp; rent</div>
+          <div className={styles.summaryHint}>
+            Paychecks against what leaves for card bills{hasRent ? ' and net rent (rent paid − rent received)' : ''}, by the day the money moves. Includes what’s still expected, as on the calendar.
+          </div>
+        </div>
+        <div className={styles.summarySpan} role="group" aria-label="Months shown">
+          {[1, 2].map(n => (
+            <button key={n} type="button" aria-pressed={span === n} className={span === n ? styles.summarySpanOn : ''} onClick={() => setSpan(n)} data-testid={`summary-span-${n}`}>
+              {n} month{n === 1 ? '' : 's'}
+            </button>
+          ))}
+        </div>
+      </div>
+      <table className={styles.matrixTable}>
+        <thead>
+          <tr>
+            <th />
+            {sums.map(x => <th key={x.label} className={styles.summaryNum}>{x.label}</th>)}
+            {both && <th className={styles.summaryNum}>Total</th>}
+          </tr>
+        </thead>
+        <tbody>
+          <tr className={styles.summaryStrong}>
+            <td>Income (paychecks)</td>
+            {sums.map(x => <Fragment key={x.label}>{cell(x.income.done + x.income.due, x.income.due)}</Fragment>)}
+            {both && cell(total(x => x.income.done + x.income.due), total(x => x.income.due))}
+          </tr>
+          {cardNames.map(name => (
+            <tr key={name}>
+              <td><span className={styles.summaryDot} style={{ background: sums.find(x => x.cards.has(name)).cards.get(name).color }} />{displayName(name)}</td>
+              {sums.map(x => { const c = x.cards.get(name); return <Fragment key={x.label}>{cell(c ? c.done + c.due : 0, c ? c.due : 0)}</Fragment>; })}
+              {both && cell(total(x => { const c = x.cards.get(name); return c ? c.done + c.due : 0; }), total(x => x.cards.get(name)?.due || 0))}
+            </tr>
+          ))}
+          {hasRent && (
+            <tr>
+              <td title="Rent paid less rent received">
+                <span className={styles.summaryDot} style={{ background: RENT_COLOR }} />Rent (net)
+              </td>
+              {sums.map(x => (
+                <td key={x.label} className={styles.summaryNum} title={`${fmt(x.rent.paid)} paid − ${fmt(x.rent.received)} received`}>
+                  {fmt(x.rent.done + x.rent.due)}
+                  {x.rent.due > 0.5 && <div className={styles.summaryDue}>{fmt(x.rent.due)} to come</div>}
+                </td>
+              ))}
+              {both && cell(total(x => x.rent.done + x.rent.due), total(x => x.rent.due))}
+            </tr>
+          )}
+          <tr className={styles.summaryStrong}>
+            <td>Going out</td>
+            {sums.map(x => <td key={x.label} className={styles.summaryNum}>{fmt(x.out)}</td>)}
+            {both && <td className={styles.summaryNum}>{fmt(total(x => x.out))}</td>}
+          </tr>
+          <tr className={styles.summaryStrong} data-testid="cash-summary-left">
+            <td>Left over</td>
+            {sums.map(x => <td key={x.label} className={styles.summaryNum} style={{ color: x.left < 0 ? 'var(--color-danger, #b91c1c)' : 'var(--color-success, #16a34a)' }}>{x.left < 0 ? '−' : '+'}{fmt(Math.abs(x.left))}</td>)}
+            {both && <td className={styles.summaryNum} style={{ color: left < 0 ? 'var(--color-danger, #b91c1c)' : 'var(--color-success, #16a34a)' }}>{left < 0 ? '−' : '+'}{fmt(Math.abs(left))}</td>}
+          </tr>
+        </tbody>
+      </table>
     </div>
   );
 }
