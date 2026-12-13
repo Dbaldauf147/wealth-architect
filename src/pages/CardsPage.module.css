@@ -772,9 +772,19 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  cursor: default;
+  cursor: pointer;
   text-align: center;
   line-height: 1.3;
+}
+
+/* Every chip opens its line items. */
+.calendarChip:hover {
+  filter: brightness(0.92);
+}
+
+.calendarChip:focus-visible {
+  outline: 2px solid var(--color-secondary, #0058be);
+  outline-offset: 1px;
 }
 
 /* Projected (not-yet-made) payments: outlined + dashed so they read as an

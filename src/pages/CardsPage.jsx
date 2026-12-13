@@ -15,6 +15,11 @@ import {
 import { readStatementFile, isoDay } from '../lib/statementFile';
 import { StatementCell, StatementAuditReport } from '../components/StatementAudit';
 import HsaTracker from '../components/HsaTracker';
+import { CalendarBreakdownModal } from '../components/CalendarBreakdownModal';
+import {
+  cardPaidBreakdown, cardNextBreakdown, cardTypicalBreakdown,
+  paycheckPaidBreakdown, paycheckProjectedBreakdown, rentBreakdown,
+} from '../lib/calendarBreakdown';
 import { useHsa } from '../hooks/useHsa';
 import { CARDS_VIEW_KEY } from '../lib/cardsView';
 import styles from './CardsPage.module.css';
@@ -874,18 +879,27 @@ export function CardsPage() {
       for (const p of s.payments || []) {
         if (!p.date || p.date.getTime() > todayMid.getTime()) continue;
         const cell = cellIndex.get(cellKey(p.date));
-        if (cell) cell.payments.push({ card: s.card, color: s.color, amount: p.amount, actual: true });
+        if (cell) cell.payments.push({
+          card: s.card, color: s.color, amount: p.amount, actual: true,
+          breakdown: () => cardPaidBreakdown({ card: s.card, label: displayName(s.card), date: p.date, amount: p.amount, history: paymentHistory }),
+        });
       }
       // Projected next payment (always after today).
       if (s.nextPaymentDate) {
         const cell = cellIndex.get(cellKey(s.nextPaymentDate));
-        if (cell) cell.payments.push({ card: s.card, color: s.color, amount: s.estimatedNextAmount, actual: false });
+        if (cell) cell.payments.push({
+          card: s.card, color: s.color, amount: s.estimatedNextAmount, actual: false,
+          breakdown: () => cardNextBreakdown({ entry: s, label: displayName(s.card) }),
+        });
       }
       // And the ones after it, through the end of the window, at the card's
       // typical bill — their statements haven't closed (or started) yet.
       for (const p of projectLaterPayments(s, windowEnd)) {
         const cell = cellIndex.get(cellKey(p.date));
-        if (cell) cell.payments.push({ card: s.card, color: s.color, amount: p.amount, actual: false, typical: true });
+        if (cell) cell.payments.push({
+          card: s.card, color: s.color, amount: p.amount, actual: false, typical: true,
+          breakdown: () => cardTypicalBreakdown({ entry: s, label: displayName(s.card), date: p.date, amount: p.amount }),
+        });
       }
     }
 
@@ -893,7 +907,10 @@ export function CardsPage() {
       const windowStart = months[0].cells.find(c => c.inMonth).date;
       for (const r of projectRent(rent, windowStart, windowEnd, now)) {
         const cell = cellIndex.get(cellKey(r.date));
-        if (cell) cell.rent.push(r);
+        if (cell) cell.rent.push({
+          ...r,
+          breakdown: () => rentBreakdown({ rent, ev: r, monthName: new Date(Number(r.key.slice(0, 4)), Number(r.key.slice(5)) - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) }),
+        });
       }
     }
 
@@ -912,7 +929,7 @@ export function CardsPage() {
         const date = posted && new Date(posted.getFullYear(), posted.getMonth(), posted.getDate());
         if (!date || date.getTime() > now.getTime()) continue;
         const cell = cellIndex.get(cellKey(date));
-        if (cell) cell.paychecks.push({ payer, amount, actual: true });
+        if (cell) cell.paychecks.push({ payer, amount, actual: true, breakdown: () => paycheckPaidBreakdown({ payer, date, txns: [t] }) });
       }
       // Projected from the start of this month, so a payday that's gone by
       // without its deposit showing up still shows — as overdue, not as nothing.
@@ -922,14 +939,24 @@ export function CardsPage() {
         // Already landed today? Then the solid chip is enough.
         if (!cell || cell.paychecks.some(x => x.actual && x.payer === p.payer)) continue;
         const overdue = p.date.getTime() < todayMid.getTime();
+        const detail = (overdue ? 'Not in your transactions yet.\n' : '') + paycheckDetail(p.slot);
         cell.paychecks.push({
-          payer: p.payer, amount: p.amount, actual: false,
-          detail: (overdue ? 'Not in your transactions yet.\n' : '') + paycheckDetail(p.slot),
+          payer: p.payer, amount: p.amount, actual: false, detail,
+          breakdown: () => paycheckProjectedBreakdown({ payer: p.payer, date: p.date, amount: p.amount, slot: p.slot, detail: detail.replace('\n', ' ') }),
         });
       }
     }
     return months;
-  }, [schedule, calendarOffset, paychecks, transactions, showRent, rent]);
+  }, [schedule, calendarOffset, paychecks, transactions, showRent, rent, paymentHistory, displayName]);
+
+  // The chip whose line items are open, as its breakdown.
+  const [openBreakdown, setOpenBreakdown] = useState(null);
+  const chipProps = (item) => ({
+    role: 'button',
+    tabIndex: 0,
+    onClick: () => setOpenBreakdown(item.breakdown()),
+    onKeyDown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpenBreakdown(item.breakdown()); } },
+  });
 
   // Color legend for the calendar — every card with payment activity, so it
   // stays stable as the user navigates the month window.
@@ -1534,8 +1561,9 @@ export function CardsPage() {
                           <div
                             key={`pay${pi}`}
                             data-testid="calendar-paycheck"
+                            {...chipProps(p)}
                             className={`${styles.calendarChip} ${styles.calendarChipPaycheck} ${p.actual ? '' : styles.calendarChipProjected}`}
-                            title={`${p.payer} paycheck — ${fmt(p.amount)} ${p.actual ? 'deposited' : 'expected'} on ${fmtDate(c.date)}${p.detail ? `\n${p.detail}` : ''}`}
+                            title={`${p.payer} paycheck — ${fmt(p.amount)} ${p.actual ? 'deposited' : 'expected'} on ${fmtDate(c.date)}${p.detail ? `\n${p.detail}` : ''}\nClick for the line items`}
                           >
                             +{fmt(p.amount)}
                           </div>
@@ -1543,9 +1571,11 @@ export function CardsPage() {
                         {c.inMonth && c.payments.map((p, pi) => (
                           <div
                             key={pi}
+                            data-testid="calendar-card"
+                            {...chipProps(p)}
                             className={p.actual ? styles.calendarChip : `${styles.calendarChip} ${styles.calendarChipProjected}`}
                             style={p.actual ? { background: p.color } : { color: p.color, borderColor: p.color }}
-                            title={`${displayName(p.card)} — ${fmt(p.amount)} ${p.actual ? 'paid' : 'projected'} on ${fmtDate(c.date)}${p.typical ? '\nIts usual bill (median of the last 3 payments) — that statement hasn’t closed yet.' : ''}`}
+                            title={`${displayName(p.card)} — ${fmt(p.amount)} ${p.actual ? 'paid' : 'projected'} on ${fmtDate(c.date)}${p.typical ? '\nIts usual bill (median of the last 3 payments) — that statement hasn’t closed yet.' : ''}\nClick for the line items`}
                           >
                             {fmt(p.amount)}
                           </div>
@@ -1554,9 +1584,10 @@ export function CardsPage() {
                           <div
                             key={`rent${ri}`}
                             data-testid="calendar-rent"
+                            {...chipProps(r)}
                             className={r.actual ? styles.calendarChip : `${styles.calendarChip} ${styles.calendarChipProjected}`}
                             style={r.actual ? { background: RENT_COLOR } : { color: RENT_COLOR, borderColor: RENT_COLOR }}
-                            title={`Rent for ${new Date(Number(r.key.slice(0, 4)), Number(r.key.slice(5)) - 1, 1).toLocaleDateString('en-US', { month: 'long' })} — ${r.actual ? 'paid' : 'due'} ${fmtDate(c.date)}\n${rentDetail(r, fmt)}`}
+                            title={`Rent for ${new Date(Number(r.key.slice(0, 4)), Number(r.key.slice(5)) - 1, 1).toLocaleDateString('en-US', { month: 'long' })} — ${r.actual ? 'paid' : 'due'} ${fmtDate(c.date)}\n${rentDetail(r, fmt)}\nClick for the line items`}
                           >
                             Rent {fmt(r.net)}
                           </div>
@@ -1571,6 +1602,10 @@ export function CardsPage() {
           </>
         )}
       </div>
+
+      {openBreakdown && (
+        <CalendarBreakdownModal breakdown={openBreakdown} privacy={privacyMode} onClose={() => setOpenBreakdown(null)} />
+      )}
 
       {/* Per-card schedule table */}
       <div className={styles.matrixCard}>
