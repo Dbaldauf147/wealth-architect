@@ -867,7 +867,7 @@ function CommissionChartCard({ commissions, takeHome, paychecks, base, focusMont
   const [range, setRange] = useState('around');
   const [account, setAccount] = useState('');
   const [statuses, setStatuses] = useState(() => new Set(STATUSES.map(s => s.id)));
-  // The month picked on the card above is the chart's selection too, and
+  // The month picked on the card below is the chart's selection too, and
   // picking a month here moves that card to it.
   const [selected, setSelected] = useState(focusMonth);
   useEffect(() => { setSelected(focusMonth); }, [focusMonth]);
@@ -1137,7 +1137,7 @@ export function CommissionsPage() {
   const { loading, error, commissions, payouts } = useCommissions();
   const { transactions, incomeCategories } = useData();
   // The pay month shown on the monthly card, as months from this one; the
-  // chart below selects the same month.
+  // chart above selects the same month.
   const [forecastOffset, setForecastOffset] = useState(1);
   const focusMonth = monthKeyFrom(new Date(), forecastOffset);
   const pickMonth = useCallback(key => {
@@ -1162,8 +1162,9 @@ export function CommissionsPage() {
 
   return (
     <div className={styles.page}>
-      <MonthForecastCard commissions={commissions} takeHome={pay.takeHome} paychecks={pay.paychecks} offset={forecastOffset} setOffset={setForecastOffset} />
+      {/* Total pay (base + commission) first; the month's deals below. */}
       <CommissionChartCard commissions={commissions} takeHome={pay.takeHome} paychecks={pay.paychecks} base={pay.base} focusMonth={focusMonth} onPickMonth={pickMonth} />
+      <MonthForecastCard commissions={commissions} takeHome={pay.takeHome} paychecks={pay.paychecks} offset={forecastOffset} setOffset={setForecastOffset} />
 
     </div>
   );

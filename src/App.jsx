@@ -149,7 +149,8 @@ const NAV_ITEMS = [
   { id: 'overview', label: 'Overview', icon: 'dashboard' },
   { id: 'transactions', label: 'Transactions', icon: 'receipt_long' },
   { id: 'alerts', label: 'Alerts', icon: 'notifications' },
-  { id: 'income', label: 'Income', icon: 'account_balance_wallet' },
+  // Opens on its Commissions tab, the primary one; #income still opens Income.
+  { id: 'income', label: 'Income', icon: 'account_balance_wallet', to: 'commissions' },
   { id: 'cashflow', label: 'Cash Flow', icon: 'payments' },
   { id: 'overshot', label: 'Overshot', icon: 'balance' },
   { id: 'networth', label: 'Net Worth', icon: 'show_chart' },
@@ -319,7 +320,7 @@ export function App() {
   function renderPage() {
     switch (view) {
       case 'transactions': return <TransactionsPage />;
-      case 'income': return <IncomePage key="income" />;
+      case 'income': return <IncomePage key="income" initialTab="income" />;
       case 'commissions': return <IncomePage key="commissions" initialTab="commissions" />;
       case 'cashflow': return <CashFlowPage />;
       case 'overshot': return <OvershotPage />;
@@ -361,7 +362,7 @@ export function App() {
             <div
               key={item.id}
               className={`${styles.navItem} ${navActive === item.id ? styles.navItemActive : ''}`}
-              onClick={() => navigate(item.id)}
+              onClick={() => navigate(item.to || item.id)}
             >
               <span className="material-symbols-outlined">{item.icon}</span>
               {item.label}
@@ -494,7 +495,7 @@ export function App() {
           <div
             key={item.id}
             className={`${styles.bottomNavItem} ${view === item.id ? styles.bottomNavItemActive : ''}`}
-            onClick={() => navigate(item.id)}
+            onClick={() => navigate(item.to || item.id)}
           >
             <span className="material-symbols-outlined">{item.icon}</span>
             {item.label}
