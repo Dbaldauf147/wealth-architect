@@ -975,9 +975,20 @@ function SurplusChart({ points, startFrom = null, ariaLabel, belowText, crossTex
       {hover != null && (() => {
         const p = points[hover];
         const c = cross.get(p.key);
-        const left = Math.min(width - 220, Math.max(0, x(hover) - 110));
+        // Beside the hovered month, not over it, so its point and the line
+        // through it stay visible; a chart too narrow for either side (a
+        // phone) drops it below the plot.
+        const TIP_W = 230;
+        const hx = x(hover);
+        const fitsRight = hx + 12 + TIP_W <= width;
+        const fitsLeft = hx - 12 - TIP_W >= 0;
+        const beside = fitsRight || fitsLeft;
+        const left = fitsRight ? hx + 12
+          : fitsLeft ? hx - 12 - TIP_W
+          : Math.min(width - TIP_W, Math.max(0, hx - TIP_W / 2));
+        const top = beside ? 4 : H;
         return (
-          <div className={styles.tooltip} style={{ left, top: 4 }}>
+          <div className={styles.tooltip} style={{ left, top, zIndex: 2 }} data-testid="overshot-surplus-tooltip">
             <div className={styles.tooltipTitle}>{p.label}</div>
             <div>{valueName} <b>{signed(p.value)}</b></div>
             {p.rows.map(([k, v]) => <div key={k}>{k} <b>{v}</b></div>)}
