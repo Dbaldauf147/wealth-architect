@@ -70,6 +70,23 @@ describe('paycheck amounts that change', () => {
   });
 });
 
+describe('detectPaychecks with ISO dates', () => {
+  // The date picker writes 2026-09-30. Read as UTC midnight that's the 29th
+  // in US time zones, a day earlier than the Transactions page and the
+  // calendar show it.
+  const iso = x => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+  const rows = ledger().map(t => {
+    const [m, day, y] = t.date.split('/').map(Number);
+    return { ...t, date: iso(d(y, m, day)) };
+  });
+  const [p] = detectPaychecks({ transactions: rows, incomeCategories: ['Paycheck', 'Income'], today });
+
+  it('reads a bare ISO date as that local day', () => {
+    expect(p.slots[1].last.date).toEqual(d(2026, 9, 30));
+    expect(p.slots[0].last.date).toEqual(d(2026, 9, 15));
+  });
+});
+
 describe('projectPaychecks', () => {
   const paychecks = detectPaychecks({ transactions: ledger(), incomeCategories: ['Paycheck'], today });
   it('projects each deposit to its next business day, skipping ones already paid', () => {

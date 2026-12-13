@@ -5,6 +5,7 @@ import {
   ALL_CATEGORIES, SUBCATEGORIES, CATEGORY_ICONS, getCategoryIcon, catColor, catBg, PALETTE,
 } from '../lib/categories';
 import { findRentCollisions, txnKey } from '../lib/rentDuplicates';
+import { parseTxnDate } from '../lib/monthFor';
 import { detectCardKey } from '../lib/cardRewards';
 import { statementLookup, statementLabel, ordinal, txnKey as statementKey } from '../lib/statementWindows';
 import { uncatOver20RecentCutoff, isUncatOver20Recent, countUncatOver20Recent } from '../lib/uncategorized';
@@ -591,8 +592,10 @@ function PieChart({ entries, total, size = 160, onSliceClick, highlightedNames, 
 
 function formatDate(dateStr) {
   if (!dateStr) return '';
-  const d = new Date(dateStr);
-  if (isNaN(d)) return dateStr;
+  // A bare 2026-12-01 (what the date picker writes) is that day here, not UTC
+  // midnight — which would show as Nov 30 in US time zones.
+  const d = parseTxnDate(dateStr);
+  if (!d) return dateStr;
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
