@@ -779,6 +779,29 @@
 
 /* Projected (not-yet-made) payments: outlined + dashed so they read as an
    estimate next to the solid, actual-payment chips. Color comes inline. */
+.rentToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px 2px 4px;
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.rentToggle .material-symbols-outlined {
+  font-size: 16px;
+}
+
+.rentToggleOn {
+  color: var(--color-text-primary);
+  border-color: #64748b;
+}
+
 .calendarChipProjected {
   background: transparent !important;
   border-style: dashed;

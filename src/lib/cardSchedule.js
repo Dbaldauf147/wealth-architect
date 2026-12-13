@@ -183,6 +183,27 @@ function projectNextFromPattern(pattern, after, asOf) {
   return null;
 }
 
+/** The payments after the next one, through `until`: the same recurrence
+ *  (or cadence) rolled forward, each at the card's typical bill — the median
+ *  of its last three payments, since none of those statements exist yet.
+ *  @returns [{ date, amount }] */
+export function projectLaterPayments(entry, until) {
+  if (!entry?.nextPaymentDate || !entry.payments?.length) return [];
+  const recent = entry.payments.slice(-3).map(p => p.amount).sort((a, b) => a - b);
+  const amount = recent.length % 2 ? recent[recent.length >> 1] : (recent[recent.length / 2 - 1] + recent[recent.length / 2]) / 2;
+  const out = [];
+  let d = entry.nextPaymentDate;
+  for (let i = 0; i < 24; i++) {
+    const after = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+    const next = (entry.recurrencePattern && projectNextFromPattern(entry.recurrencePattern, d, after))
+      || new Date(d.getFullYear(), d.getMonth(), d.getDate() + (entry.cadenceDays || 30));
+    if (next > until) break;
+    out.push({ date: next, amount: Math.round(amount * 100) / 100 });
+    d = next;
+  }
+  return out;
+}
+
 /** Build per-card schedule entries.
  *
  *  cards: [{ name, color? }]
@@ -351,6 +372,7 @@ export function buildCardSchedule({ cards, transactions, asOf = new Date(), clos
       lastPayment,
       cadenceDays,
       recurrence: recurrence ? recurrence.label : null,
+      recurrencePattern: recurrence ? recurrence.pattern : null,
       nextPaymentDate,
       daysUntilNext,
       nextPaymentCharges,
