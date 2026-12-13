@@ -111,3 +111,24 @@ export function describeConfidence(c, noun) {
   if (c.actual) return 'Already happened: this is the actual amount.';
   return `${c.hits} of the last ${c.n} ${noun} came within ${Math.round(BAND * 100)}% (or $${FLOOR}) of what this method would have projected.`;
 }
+
+/**
+ * Several projections read as one figure: their confidences weighted by
+ * amount. Items with no score (too little history) are left out of the
+ * weighting and counted in `unscored`.
+ * @param items [{ amount, confidence: { pct } | null }]
+ * @returns null when none can be scored, else { pct, scoredAmount, unscored }
+ */
+export function blendConfidence(items) {
+  let weight = 0;
+  let sum = 0;
+  let unscored = 0;
+  for (const i of items || []) {
+    const a = Math.abs(Number(i.amount) || 0);
+    if (!i.confidence) { unscored++; continue; }
+    weight += a;
+    sum += a * i.confidence.pct;
+  }
+  if (!weight) return null;
+  return { pct: Math.round(sum / weight), scoredAmount: Math.round(weight * 100) / 100, unscored };
+}

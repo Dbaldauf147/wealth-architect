@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isHit, score, medianTrials, statementTrials, rentTrials, describeConfidence, ACTUAL } from './forecastConfidence.js';
+import { isHit, score, medianTrials, statementTrials, rentTrials, describeConfidence, ACTUAL, blendConfidence } from './forecastConfidence.js';
 import { buildCardSchedule } from './cardSchedule.js';
 
 const d = (y, m, day) => new Date(y, m - 1, day);
@@ -105,5 +105,18 @@ describe('buildCardSchedule confidence', () => {
     expect(s.nextPaymentDate).toEqual(d(2027, 1, 12));
     expect(s.statementClosed).toBe(false);
     expect(s.nextConfidence.pct).toBe(100);
+  });
+});
+
+describe('blendConfidence', () => {
+  it('weights each bill by its amount, a paid one counting as certain', () => {
+    expect(blendConfidence([{ amount: 3000, confidence: { pct: 100 } }, { amount: 1000, confidence: { pct: 60 } }])).toEqual({ pct: 90, scoredAmount: 4000, unscored: 0 });
+  });
+  it('leaves unscored bills out and says how many', () => {
+    expect(blendConfidence([{ amount: 500, confidence: { pct: 80 } }, { amount: 900, confidence: null }])).toMatchObject({ pct: 80, unscored: 1 });
+  });
+  it('is null when nothing can be scored', () => {
+    expect(blendConfidence([{ amount: 900, confidence: null }])).toBeNull();
+    expect(blendConfidence([])).toBeNull();
   });
 });
