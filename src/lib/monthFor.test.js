@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { monthForKind, pendingMonthChoices, monthOptions, dateForMonth, monthForKey } from './monthFor.js';
+import { monthForKind, pendingMonthChoices, monthOptions, dateForMonth, monthForKey, postedDate } from './monthFor.js';
 import { applyOverrides } from './categorize.js';
 import { cashFlowMonthKey } from './cashflowExport.js';
 import { trendMonthKey } from './categoryDrilldown.js';
@@ -88,5 +88,16 @@ describe('monthOptions and dateForMonth', () => {
   it('keys a transaction with no id by its original date', () => {
     const noId = t({ transactionId: '', date: '11/1/2026', originalDate: '10/30/2026', description: 'Rent', amount: -1500 });
     expect(monthForKey(noId)).toBe('10/30/2026|Rent|-1500');
+  });
+});
+
+describe('postedDate', () => {
+  it('is the bank date when a month answer moved it', () => {
+    const [t] = applyOverrides([{ transactionId: 'p1', date: '11/30/2026', amount: 5036.73 }], {}, {}, { p1: '12/1/2026' });
+    expect(t.date).toBe('12/1/2026');
+    expect(postedDate(t).toDateString()).toBe(new Date(2026, 10, 30).toDateString());
+  });
+  it('is the date itself when nothing moved it, read as a local day', () => {
+    expect(postedDate({ date: '2026-12-01' }).getDate()).toBe(1);
   });
 });

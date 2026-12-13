@@ -19,7 +19,7 @@
    Pure: no React, no DOM. */
 
 import { payerKey, payerName, cadenceOf } from './income.js';
-import { parseTxnDate } from './monthFor.js';
+import { postedDate } from './monthFor.js';
 
 const DAY = 86400000;
 const DEFAULT_INCOME = ['paycheck', 'income', 'tax refund/payment'];
@@ -114,8 +114,8 @@ export function detectPaychecks({ transactions, incomeCategories, today = new Da
     const amount = Number(t.amount);
     if (!(amount >= MIN_PAYCHECK) || !t.date) continue;
     if (!incomeSet.has(String(t.category || '').toLowerCase())) continue;
-    // A bare 2026-12-01 is a local day, not UTC midnight (Nov 30 in US time).
-    const raw = parseTxnDate(t.date);
+    // The day it posted, not a month picked for reporting, read as a local day.
+    const raw = postedDate(t);
     const date = raw && startOfDay(raw);
     if (!date || date < startOfDay(since) || date > today) continue;
     const k = payerKey(t.description);
@@ -211,7 +211,7 @@ export function detectCashBills({ transactions, isCashAccount, today = new Date(
     if (MOVING.has(String(t.category || '').toLowerCase())) continue;
     if (!isCashAccount(t)) continue;
     // A bare 2026-12-01 is a local day, not UTC midnight (Nov 30 in US time).
-    const raw = parseTxnDate(t.date);
+    const raw = postedDate(t);
     const date = raw && startOfDay(raw);
     if (!date || date < startOfDay(since) || date > today) continue;
     const k = payerKey(t.description);

@@ -1334,6 +1334,7 @@ const TransactionRow = memo(function TransactionRow({
             ? `Original: ${formatDate(t.originalDate)}\nClick to edit (current: ${formatDate(t.date)})`
             : `Click to edit date (current: ${formatDate(t.date)})`;
           return (
+            <span style={{ display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap' }}>
             <label
               style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', position: 'relative', padding: '2px 4px', borderRadius: 4 }}
               title={tooltip}
@@ -1348,12 +1349,10 @@ const TransactionRow = memo(function TransactionRow({
               <span style={isOverridden ? { borderBottom: '1px dotted var(--color-text-tertiary)' } : undefined}>
                 {formatDate(t.date) || '—'}
               </span>
-              <span
-                className="material-symbols-outlined"
-                style={{ fontSize: 12, color: isOverridden ? 'var(--color-secondary, #0058be)' : 'var(--color-text-tertiary)' }}
-              >
-                {isOverridden ? 'history' : 'edit_calendar'}
-              </span>
+              {/* A moved date gets the reset button below in this icon's place. */}
+              {!isOverridden && (
+                <span className="material-symbols-outlined" style={{ fontSize: 12, color: 'var(--color-text-tertiary)' }}>edit_calendar</span>
+              )}
               <input
                 type="date"
                 value={isoVal}
@@ -1374,6 +1373,22 @@ const TransactionRow = memo(function TransactionRow({
                 tabIndex={-1}
               />
             </label>
+            {isOverridden && (
+              // Back to the day it posted. Stored as an override of that same
+              // date rather than cleared, so the phone's "which month is this
+              // for?" counts it as answered and doesn't ask again.
+              <button
+                type="button"
+                className={styles.dateReset}
+                title={`Reset to the date it posted: ${formatDate(t.originalDate)}`}
+                aria-label={`Reset date to ${formatDate(t.originalDate)}`}
+                data-testid="txn-date-reset"
+                onClick={() => { updateTransactionDate(t.transactionId, t.originalDate, overrideKey); flashSaved(); }}
+              >
+                <span className="material-symbols-outlined">history</span>
+              </button>
+            )}
+            </span>
           );
         })()}
       </td>}
