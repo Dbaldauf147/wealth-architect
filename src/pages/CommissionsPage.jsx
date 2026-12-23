@@ -705,18 +705,37 @@ function useStoredFlag(key, fallback) {
   });
   return [on, toggle];
 }
-function PaycheckDealsModal({ slot, point, rows, takeHome, paychecks, base, onClose }) {
+function PaycheckDealsModal({ slot: openedSlot, point: openedPoint, rows, takeHome, paychecks, base, onClose }) {
   const [ref, width] = useMeasuredWidth();
   const [showBase, toggleBase] = useStoredFlag(SHOW_BASE_KEY, false);
   const [showTotals, toggleTotals] = useStoredFlag(SHOW_TOTALS_KEY, true);
   const [showValues, toggleValues] = useStoredFlag(SHOW_VALUES_KEY, true);
   const rate = takeHome ?? 0.6;
   const nowKey = monthKeyFor(new Date());
+  // The window and its deals are set by the paycheck that was clicked. Picking
+  // another month in the chart moves the heading and the table to that month's
+  // month-end paycheck and adds any deals only it carries, so its total is
+  // whole while the bars already on screen stay put.
+  const [pickedMonth, setPickedMonth] = useState(null);
+  const [addedDeals, setAddedDeals] = useState([]);
+  const pointBy = useMemo(() => {
+    const at = range => payByMonth({ rows, paychecks, base, takeHome, range, today: new Date() });
+    return new Map([...at('all'), ...at('around')].map(p => [p.payMonth, p]));
+  }, [rows, paychecks, base, takeHome]);
+  const picked = pickedMonth ? pointBy.get(pickedMonth) : null;
+  const point = picked || openedPoint;
+  const slot = picked ? picked.slots[1] : openedSlot;
+  const pickMonth = key => {
+    const next = pointBy.get(key);
+    if (!next || key === point.payMonth) return;
+    setPickedMonth(key);
+    setAddedDeals(prev => [...prev, ...next.rows]);
+  };
   const from = useMemo(() => {
     const start = addMonths(nowKey, -12);
-    return slot.payMonth >= start && slot.payMonth <= addMonths(start, 23) ? start : addMonths(slot.payMonth, -12);
-  }, [slot.payMonth, nowKey]);
-  const history = useMemo(() => dealHistory({ rows, deals: point.rows, takeHome, from, months: 24 }), [rows, point.rows, takeHome, from]);
+    return openedSlot.payMonth >= start && openedSlot.payMonth <= addMonths(start, 23) ? start : addMonths(openedSlot.payMonth, -12);
+  }, [openedSlot.payMonth, nowKey]);
+  const history = useMemo(() => dealHistory({ rows, deals: [...openedPoint.rows, ...addedDeals], takeHome, from, months: 24 }), [rows, openedPoint.rows, addedDeals, takeHome, from]);
   const colorOf = Object.fromEntries(history.deals.map((d, i) => [d.key, DEAL_COLORS[i % DEAL_COLORS.length]]));
   const baseBy = useMemo(() => monthEndBase({ paychecks, base, from, months: 24 }), [paychecks, base, from]);
   const hasBase = Object.keys(baseBy).length > 0;
@@ -802,7 +821,7 @@ function PaycheckDealsModal({ slot, point, rows, takeHome, paychecks, base, onCl
                 title={showValues ? 'Hide the value on each segment' : 'Show each segment’s value where it fits'}>Values</button>
             </div>
             <div ref={ref} className={styles.chartWrap} data-testid="deal-history-chart">
-              <svg width={width} height={H} role="img" aria-label={`Take-home commission from these deals by pay month${showBase ? ', on top of base salary' : ''}`}>
+              <svg width={width} height={H} role="group" aria-label={`Take-home commission from these deals by pay month${showBase ? ', on top of base salary' : ''}`}>
                 {[0, 0.25, 0.5, 0.75, 1].map(f => f * max).map(t => (
                   <g key={t}>
                     <line x1={pad.left} x2={width - pad.right} y1={y(t)} y2={y(t)} stroke="var(--color-surface-alt)" />
@@ -814,8 +833,14 @@ function PaycheckDealsModal({ slot, point, rows, takeHome, paychecks, base, onCl
                   const isThis = p.payMonth === point.payMonth;
                   const b = baseAt(p);
                   let acc = b ? b.amount : 0;
+                  const canPick = pointBy.has(p.payMonth);
                   return (
-                    <g key={p.payMonth} data-month={p.payMonth}>
+                    <g key={p.payMonth} data-month={p.payMonth} {...(canPick ? {
+                      className: own.bar, role: 'button', tabIndex: 0, 'aria-pressed': isThis,
+                      'aria-label': `${monthLabel(p.payMonth)}: ${cents(p.takeHome + (b ? b.amount : 0))}`,
+                      onClick: () => pickMonth(p.payMonth),
+                      onKeyDown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickMonth(p.payMonth); } },
+                    } : null)}>
                       <title>{`${monthLabel(p.payMonth)} month-end: ${cents(p.takeHome)} take-home (${cents(p.amount)} pre-tax)${p.status === 'projected' ? ', projected' : ''}${b ? ` + ${cents(b.amount)} base salary${b.status === 'projected' ? ' (expected)' : ''} = ${cents(p.takeHome + b.amount)}` : ''}`}</title>
                       {isThis && <rect x={pad.left + step * i} y={pad.top} width={step} height={innerH} fill="var(--color-surface-alt)" />}
                       {b && b.amount > 0 && (
@@ -849,12 +874,13 @@ function PaycheckDealsModal({ slot, point, rows, takeHome, paychecks, base, onCl
                           </text>
                         )}
                       </g>
-                      <rect x={pad.left + step * i} y={pad.top} width={step} height={innerH} fill="transparent" />
+                      {/* The whole column is the target, month label included. */}
+                      <rect x={pad.left + step * i} y={pad.top} width={step} height={H - pad.top} fill="transparent" />
                     </g>
                   );
                 })}
                 {history.points.map((p, i) => i % labelEvery === 0 && (
-                  <text key={p.payMonth} x={pad.left + step * i + step / 2} y={H - 8} textAnchor="middle" className={styles.axisText}
+                  <text key={p.payMonth} x={pad.left + step * i + step / 2} y={H - 8} textAnchor="middle" pointerEvents="none" className={styles.axisText}
                     fontWeight={p.payMonth === point.payMonth || p.payMonth === nowKey ? 700 : undefined}>
                     {shortKey(p.payMonth)}
                   </text>
