@@ -23,7 +23,9 @@
    are what savings and investments earn, not what you earn, and a quarterly
    dividend or a year-end interest payment makes months look better than the
    paycheck behind them. They're reported on their own (`investmentIncome`)
-   so nothing disappears, and Cash Flow's Income still counts them.
+   so nothing disappears, and Cash Flow's Income still counts them. The Other
+   income tab does want them: `includeInvestment` counts them as one more
+   source, INVESTMENT_SOURCE.
 
    Months are bucketed with cashFlowMonthKey, so rent received at the end of a
    month lands on the month it pays for, exactly as on Cash Flow.
@@ -50,6 +52,7 @@ export function isInvestmentIncome(t) {
 // Rent coming in counts as income on every page (cashflowExport isRentReceived).
 export { isRentReceived };
 export const RENT_SOURCE = RENT_RECEIVED;
+export const INVESTMENT_SOURCE = 'Dividends & interest';
 // A paycheck this little over base is payroll noise, not commission.
 const NOISE = 50;
 // Share of a pre-tax commission that reaches the account, until the ledger
@@ -216,8 +219,10 @@ export function cadenceOf(dates) {
  * @param incomeCategories  Set or array of category names in the Income bucket
  * @param monthKeys         the window, oldest first; the last may be in progress
  * @param today
+ * @param includeInvestment  count dividends and interest as income, under
+ *                           INVESTMENT_SOURCE, rather than reporting them apart
  */
-export function computeIncome({ transactions, incomeCategories, monthKeys, today = new Date() }) {
+export function computeIncome({ transactions, incomeCategories, monthKeys, today = new Date(), includeInvestment = false }) {
   const incomeSet = incomeCategorySet(incomeCategories);
   const usingDefaults = ![...(incomeCategories || [])].some(c => !MOVING.has(String(c).toLowerCase()));
   const nowKey = monthKeyFor(today);
@@ -245,7 +250,8 @@ export function computeIncome({ transactions, incomeCategories, monthKeys, today
     if (!key) continue;
     const inBucket = incomeSet.has(cat);
     const isIncome = inBucket || isRentReceived(t);
-    if (isIncome && isInvestmentIncome(t)) {
+    const isInvestment = isIncome && isInvestmentIncome(t);
+    if (isInvestment && !includeInvestment) {
       const date = new Date(t.date);
       if (inWindow.has(key) && !isNaN(date)) investment.push({ t, date, key, amount });
       continue;
@@ -259,7 +265,7 @@ export function computeIncome({ transactions, incomeCategories, monthKeys, today
     if (!inWindow.has(key)) continue;
     const date = new Date(t.date);
     if (isNaN(date)) continue;
-    const row = { t, date, key, amount, rent: !inBucket && isIncome };
+    const row = { t, date, key, amount, rent: !inBucket && isIncome, investment: isInvestment };
     (isIncome ? income : credits).push(row);
   }
   for (const k of monthKeys) {
@@ -272,6 +278,7 @@ export function computeIncome({ transactions, incomeCategories, monthKeys, today
 
   // Sources: category › subcategory.
   const sourceOf = r => {
+    if (r.investment) return INVESTMENT_SOURCE;
     if (r.rent) return RENT_SOURCE;
     const cat = r.t.category || 'Income';
     return r.t.subcategory ? `${cat} › ${r.t.subcategory}` : cat;

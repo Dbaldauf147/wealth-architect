@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useData } from '../contexts/DataContext';
-import { RENT_SOURCE, computeIncome, monthKeysEnding, monthKeyFor, commissionTakeHome, forecastPayroll } from '../lib/income';
+import { INVESTMENT_SOURCE, RENT_SOURCE, computeIncome, monthKeysEnding, monthKeyFor, commissionTakeHome, forecastPayroll } from '../lib/income';
 import { expectedPayouts, isPayroll } from '../lib/commissions';
 import { useCommissions } from '../hooks/useCommissions';
 import { CommissionsIncomeCard, ExpectedCommissionsCard } from '../components/CommissionsIncomeCard';
@@ -337,7 +337,7 @@ function IncomeOverview() {
         <details className={styles.card} data-testid="income-investment">
           <summary className={styles.summary}>
             <span className={styles.cardTitle}>Dividends &amp; interest: {money(investmentIncome.total)}</span>
-            <span className={styles.muted}> — {investmentIncome.count} in the range, left out of the monthly figures above. Cash Flow still counts them in its Income.</span>
+            <span className={styles.muted}> — {investmentIncome.count} in the range, left out of the monthly figures above. The Other income tab and Cash Flow’s Income count them.</span>
           </summary>
           <div className={styles.tableWrap}>
             <table className={styles.table}>
@@ -387,8 +387,9 @@ function IncomeOverview() {
 }
 
 /* Everything that isn't payroll: rent, tax refunds, side payments — the
-   "Other income" slice of the Income tab, opened up. Payroll is told apart
-   exactly as there (lib/income splitPaychecks), so the totals match. */
+   "Other income" slice of the Income tab, opened up — plus dividends and
+   interest, which that tab leaves out. Payroll is told apart exactly as there
+   (lib/income splitPaychecks), so the totals differ only by those. */
 const OTHER_TOP = 3; // categorical slots 1–3 validate all-pairs; the rest fold into gray
 const REST = 'rest'; // the folded segment's key
 // Rent lands every month and dwarfs the rest, so the chart opens without it;
@@ -411,7 +412,7 @@ function OtherIncomeOverview() {
     const today = new Date();
     const all = monthsSpanned(transactions, today);
     const keys = range ? all.slice(-(range + 1)) : all;
-    return computeIncome({ transactions, incomeCategories, monthKeys: keys, today });
+    return computeIncome({ transactions, incomeCategories, monthKeys: keys, today, includeInvestment: true });
   }, [transactions, incomeCategories, range]);
 
   if (loading && !result) return <div className={styles.empty}>Loading transactions…</div>;
@@ -424,15 +425,19 @@ function OtherIncomeOverview() {
   const completeAll = complete.reduce((s, m) => s + m.total, 0);
   const avg = complete.length ? completeOther / complete.length : 0;
 
-  // Sources by their total in the range; the top three keep a colour.
+  // Sources by their total in the range; the top three keep a colour, and
+  // dividends & interest always do, taking the lowest-ranked one's (never
+  // rent's) when they rank below it.
   const totals = {};
   for (const m of months) for (const [src, v] of Object.entries(m.otherBySource)) totals[src] = (totals[src] || 0) + v;
   const order = Object.entries(totals).sort((a, b) => b[1] - a[1]).map(([src]) => src);
   const rangeTotal = order.reduce((s, src) => s + totals[src], 0);
-  const colorOf = src => { const i = order.indexOf(src); return i >= 0 && i < OTHER_TOP ? SERIES[i] : OTHER; };
+  const top = order.slice(0, OTHER_TOP);
+  if (order.includes(INVESTMENT_SOURCE) && !top.includes(INVESTMENT_SOURCE)) top[top.findLastIndex(src => src !== RENT_SOURCE)] = INVESTMENT_SOURCE;
+  const colorOf = src => SERIES[top.indexOf(src)] || OTHER;
   // What the chart stacks: the top sources, rent even when it isn't one of
   // them (so it can always be switched), and the rest folded together.
-  const named = order.filter((src, i) => i < OTHER_TOP || HIDDEN_AT_FIRST.includes(src));
+  const named = order.filter(src => top.includes(src) || HIDDEN_AT_FIRST.includes(src));
   const series = [
     ...named.map(src => ({ key: src, label: src, color: colorOf(src), sources: [src] })),
     ...(order.length > named.length ? [{ key: REST, label: 'Everything else', color: OTHER, sources: order.filter(src => !named.includes(src)) }] : []),
@@ -471,7 +476,7 @@ function OtherIncomeOverview() {
           ))}
         </div>
         <div className={styles.controlsNote}>
-          Income that isn’t a paycheck: rent you receive, tax refunds and anything else in the Income bucket. Dividends and interest are left out, as on the Income tab.
+          Income that isn’t a paycheck: rent you receive, tax refunds, dividends and interest, and anything else in the Income bucket. The Income tab leaves dividends and interest out, so its “Other income” is lower.
         </div>
       </div>
 
