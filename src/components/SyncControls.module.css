@@ -1,0 +1,64 @@
+.button:disabled {
+  cursor: default;
+}
+
+/* Wide enough for "Refreshing…", so its neighbours don't shift as it changes. */
+.labelled {
+  min-width: 124px;
+  justify-content: center;
+}
+
+.button.busy {
+  color: var(--color-secondary);
+}
+
+.button.done {
+  color: var(--color-success);
+}
+
+.button.error {
+  color: var(--color-error);
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 3px;
+  overflow: hidden;
+  background: rgba(0, 88, 190, 0.12);
+  pointer-events: none;
+}
+
+.fill {
+  height: 100%;
+  background: var(--color-secondary);
+  transition: width 0.35s ease-out;
+}
+
+.track.done {
+  opacity: 0;
+  transition: opacity 0.6s ease 0.5s;
+}
+
+.track.done .fill {
+  background: var(--color-success);
+}
+
+.track.error .fill {
+  background: var(--color-error);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin { animation: none; }
+  .fill { transition: none; }
+}

@@ -59,6 +59,7 @@ function UpdatePill() {
 }
 import { useData, useDataActions } from './contexts/DataContext';
 import { usePlaceAutoLink } from './hooks/usePlaceAutoLink';
+import { RefreshButton, SyncProgressBar } from './components/SyncControls';
 import { useNavBadges } from './hooks/useNavBadges';
 
 // Pages are loaded on demand so the initial bundle doesn't include every
@@ -452,12 +453,11 @@ export function App() {
               <span className="material-symbols-outlined">notifications</span>
               <div className={styles.notifDot} />
             </div>
-            <div className={styles.headerIconBtn}>
-              <span className="material-symbols-outlined">sync</span>
-            </div>
+            <RefreshButton className={styles.headerIconBtn} iconOnly />
           </div>
 
           <div className={styles.headerAvatar}>DB</div>
+          <SyncProgressBar />
         </header>
 
         {/* Page Content */}
