@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useCommissions } from '../hooks/useCommissions';
 import { useData, useDataActions } from '../contexts/DataContext';
 import { monthLabel, dealDisplay } from '../lib/commissions';
@@ -569,6 +569,24 @@ function DealHistoryTable({ history, point }) {
     window.addEventListener('pointerup', up);
   };
 
+  // Open with the paycheck's month as the first row under the sticky header;
+  // the rest scrolls from there. Late months have too few rows below them to
+  // reach the top, so the spacer adds just the room that's missing.
+  const wrapRef = useRef(null);
+  const spacerRef = useRef(null);
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current;
+    const spacer = spacerRef.current;
+    const row = wrap?.querySelector('[data-this-month]');
+    if (!row || !spacer) return;
+    const target = row.offsetTop - wrap.querySelector('thead').offsetHeight;
+    // At full height first, so the wrapper is measured at its maximum.
+    spacer.style.height = '100vh';
+    const tableHeight = wrap.scrollHeight - spacer.offsetHeight;
+    spacer.style.height = `${Math.max(0, target + wrap.clientHeight - tableHeight)}px`;
+    wrap.scrollTop = target;
+  }, [point.payMonth]);
+
   const cell = (c, p) => {
     if (c.id === 'month') return <>{monthLabel(p.payMonth, { month: 'short', year: 'numeric' })}{p.payMonth === point.payMonth && <span className={styles.muted}> · this paycheck</span>}</>;
     if (c.deal) return p.byDeal[c.deal.key] ? cents(p.byDeal[c.deal.key].amount) : <span className={styles.muted}>—</span>;
@@ -617,7 +635,7 @@ function DealHistoryTable({ history, point }) {
           </div>
         </div>
       )}
-      <div className={own.dealTableWrap}>
+      <div ref={wrapRef} className={own.dealTableWrap} data-testid="deal-history-scroll">
         <table className={own.dealTable} style={{ width: shown.reduce((s, c) => s + widthOf(c), 0) }} data-testid="deal-history-table">
           <colgroup>{shown.map(c => <col key={c.id} style={{ width: widthOf(c) }} />)}</colgroup>
           <thead>
@@ -644,7 +662,7 @@ function DealHistoryTable({ history, point }) {
           </thead>
           <tbody>
             {history.points.map(p => (
-              <tr key={p.payMonth} className={p.payMonth === point.payMonth ? own.thisRow : undefined}>
+              <tr key={p.payMonth} data-this-month={p.payMonth === point.payMonth || undefined} className={p.payMonth === point.payMonth ? own.thisRow : undefined}>
                 {shown.map(c => <td key={c.id} className={cls(c)}>{cell(c, p)}</td>)}
               </tr>
             ))}
@@ -653,6 +671,7 @@ function DealHistoryTable({ history, point }) {
             <tr>{shown.map(c => <td key={c.id} className={cls(c)}>{foot(c)}</td>)}</tr>
           </tfoot>
         </table>
+        <div ref={spacerRef} aria-hidden="true" />
       </div>
     </>
   );
@@ -730,8 +749,9 @@ function PaycheckDealsModal({ slot, point, rows, takeHome, paychecks, base, onCl
   const labelEvery = Math.max(1, Math.ceil(history.points.length / Math.max(1, Math.floor(innerW / 52))));
   const when = slot.date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   const isMidSlot = slot.kind === 'mid';
-  const past = history.deals.reduce((s, d) => s + d.past, 0);
-  const ahead = history.deals.reduce((s, d) => s + d.ahead, 0);
+  // The heading is the highlighted bar's own total, so the two always agree.
+  const thisPoint = history.points.find(p => p.payMonth === point.payMonth);
+  const monthTotal = thisPoint ? thisPoint.takeHome + (baseAt(thisPoint)?.amount || 0) : 0;
   const exportIt = () => downloadXlsx([
     { name: '24 months', rows: [[{ v: `Commissions in the ${monthLabel(point.payMonth)} month-end paycheck, by pay month`, s: 'title' }], [{ v: `Pre-tax; take-home at ${Math.round(rate * 100)}%`, s: 'muted' }], [], ...dealHistorySheetRows(history)], cols: [12, ...history.deals.map(() => 22), 16, 14, 18, 16] },
     { name: 'Why the gap', rows: [[{ v: `${monthLabel(point.payMonth)} paychecks: expected vs actual, and why`, s: 'title' }], [{ v: `Expected = usual base + the tracker's commission at ${Math.round(rate * 100)}% take-home. Reasons are best guesses from the deposits and the tracker, most likely first.`, s: 'muted' }], [], ...gapReasonSheetRows([point])], cols: GAP_COLS },
@@ -744,18 +764,11 @@ function PaycheckDealsModal({ slot, point, rows, takeHome, paychecks, base, onCl
           <div>
             <div className={modal.eyebrow}>{when} · {isMidSlot ? 'Mid-month' : 'Month-end'} paycheck</div>
             <h2 id="paycheck-deals-title" className={modal.title}>
-              {slot.expected ? <>Expected {cents(sumOf(slot.expected))}</> : 'No expected figure'}
-              {slot.actual ? <>, received {cents(sumOf(slot.actual))}{slot.diff != null && <span style={{ color: diffColor(slot.diff) }}> ({signed(slot.diff)})</span>}</> : slot.status === 'expected' ? ', still to come' : ''}
+              {monthLabel(point.payMonth)}: <span data-testid="paycheck-month-total">{cents(monthTotal)}</span>
             </h2>
-            <div className={modal.sub}>
-              {isMidSlot
-                ? <>A mid-month paycheck is base salary only. Below are the commissions in {monthLabel(point.payMonth)}’s month-end paycheck instead.</>
-                : <>The commissions in this paycheck ({cents(point.trackerPreTax)} pre-tax), each deal’s payouts across 24 pay months.</>}
-              {history.deals.length > 0 && <> Take-home at {Math.round(rate * 100)}%: {money(past * rate)} paid so far, {money(ahead * rate)} still expected in these months.</>}
-            </div>
             {slot.actual && slot.why?.length > 0 && (
               <div className={own.why} data-testid="gap-why">
-                <b>{slot.diff != null && Math.abs(slot.diff) >= 1 ? 'Why the gap' : 'Check'}</b>
+                <b>{slot.diff != null && Math.abs(slot.diff) >= 1 ? <>Why the gap <span style={{ color: diffColor(slot.diff) }}>({signed(slot.diff)})</span></> : 'Check'}</b>
                 <ul>{slot.why.map(w => <li key={w}>{w}</li>)}</ul>
               </div>
             )}
