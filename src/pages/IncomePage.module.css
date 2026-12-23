@@ -163,7 +163,26 @@
   color: var(--color-text-secondary);
 }
 
+.legendBtn {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.legendBtn:hover {
+  color: var(--color-text-primary);
+}
+
+.legendBtn[aria-pressed='false'] {
+  text-decoration: line-through;
+  opacity: 0.5;
+}
+
 .legend span,
+.legendBtn,
 .sourceName {
   display: inline-flex;
   align-items: center;

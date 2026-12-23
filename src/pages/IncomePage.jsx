@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useData } from '../contexts/DataContext';
-import { computeIncome, INVESTMENT_SOURCE, monthKeysEnding, monthKeyFor, commissionTakeHome, forecastPayroll } from '../lib/income';
+import { INVESTMENT_SOURCE, RENT_SOURCE, computeIncome, monthKeysEnding, monthKeyFor, commissionTakeHome, forecastPayroll } from '../lib/income';
 import { expectedPayouts, isPayroll } from '../lib/commissions';
 import { useCommissions } from '../hooks/useCommissions';
 import { CommissionsIncomeCard, ExpectedCommissionsCard } from '../components/CommissionsIncomeCard';
@@ -391,11 +391,21 @@ function IncomeOverview() {
    interest, which that tab leaves out. Payroll is told apart exactly as there
    (lib/income splitPaychecks), so the totals differ only by those. */
 const OTHER_TOP = 3; // categorical slots 1–3 validate all-pairs; the rest fold into gray
+const REST = 'rest'; // the folded segment's key
+// Rent lands every month and dwarfs the rest, so the chart opens without it;
+// its legend entry brings it back. Only the chart: totals and tables keep it.
+const HIDDEN_AT_FIRST = [RENT_SOURCE];
 
 function OtherIncomeOverview() {
   const { transactions, incomeCategories, loading } = useData();
   const [range, setRange] = useState(12);
   const [showAll, setShowAll] = useState(false);
+  const [hidden, setHidden] = useState(() => new Set(HIDDEN_AT_FIRST));
+  const toggleSeries = key => setHidden(prev => {
+    const next = new Set(prev);
+    if (!next.delete(key)) next.add(key);
+    return next;
+  });
 
   const result = useMemo(() => {
     if (!transactions?.length) return null;
@@ -416,14 +426,25 @@ function OtherIncomeOverview() {
   const avg = complete.length ? completeOther / complete.length : 0;
 
   // Sources by their total in the range; the top three keep a colour, and
-  // dividends & interest always do, taking the third when they rank lower.
+  // dividends & interest always do, taking the lowest-ranked one's (never
+  // rent's) when they rank below it.
   const totals = {};
   for (const m of months) for (const [src, v] of Object.entries(m.otherBySource)) totals[src] = (totals[src] || 0) + v;
   const order = Object.entries(totals).sort((a, b) => b[1] - a[1]).map(([src]) => src);
   const rangeTotal = order.reduce((s, src) => s + totals[src], 0);
   const top = order.slice(0, OTHER_TOP);
-  if (order.includes(INVESTMENT_SOURCE) && !top.includes(INVESTMENT_SOURCE)) top[OTHER_TOP - 1] = INVESTMENT_SOURCE;
+  if (order.includes(INVESTMENT_SOURCE) && !top.includes(INVESTMENT_SOURCE)) top[top.findLastIndex(src => src !== RENT_SOURCE)] = INVESTMENT_SOURCE;
   const colorOf = src => SERIES[top.indexOf(src)] || OTHER;
+  // What the chart stacks: the top sources, rent even when it isn't one of
+  // them (so it can always be switched), and the rest folded together.
+  const named = order.filter(src => top.includes(src) || HIDDEN_AT_FIRST.includes(src));
+  const series = [
+    ...named.map(src => ({ key: src, label: src, color: colorOf(src), sources: [src] })),
+    ...(order.length > named.length ? [{ key: REST, label: 'Everything else', color: OTHER, sources: order.filter(src => !named.includes(src)) }] : []),
+  ];
+  const visibleSeries = series.filter(s => !hidden.has(s.key));
+  const hiddenSeries = series.filter(s => hidden.has(s.key));
+  const totalOf = list => list.reduce((sum, s) => sum + s.sources.reduce((n, src) => n + totals[src], 0), 0);
   const otherPayers = payers.filter(p => !p.payroll);
   const today = new Date(new Date().toDateString());
   const upcoming = otherPayers.filter(p => p.nextExpected && p.nextExpected >= today).sort((a, b) => a.nextExpected - b.nextExpected);
@@ -486,17 +507,20 @@ function OtherIncomeOverview() {
           <div>
             <h2 className={styles.cardTitle}>Other income by month</h2>
             <div className={styles.cardHint}>
-              {rangeTotal > 0 ? <>{money(rangeTotal)} in the range{months.some(m => m.partial) ? ', this month so far included' : ''}.</> : 'Nothing but payroll in this range.'}
+              {rangeTotal > 0 ? <>{money(totalOf(visibleSeries))} in the range{months.some(m => m.partial) ? ', this month so far included' : ''}.{hiddenSeries.length > 0 && <> Not shown: {hiddenSeries.map(s => `${s.label} (${money(totalOf([s]))})`).join(', ')}.</>}</> : 'Nothing but payroll in this range.'}
             </div>
           </div>
           {order.length > 0 && (
             <div className={styles.legend}>
-              {top.map(src => <span key={src}><i style={{ background: colorOf(src) }} />{src}</span>)}
-              {order.length > OTHER_TOP && <span><i style={{ background: OTHER }} />Everything else</span>}
+              {series.map(s => (
+                <button key={s.key} type="button" className={styles.legendBtn} aria-pressed={!hidden.has(s.key)} title={hidden.has(s.key) ? `Show ${s.label}` : `Hide ${s.label}`} onClick={() => toggleSeries(s.key)}>
+                  <i style={{ background: s.color }} />{s.label}
+                </button>
+              ))}
             </div>
           )}
         </div>
-        <OtherMonthlyChart months={months} top={top} colorOf={colorOf} />
+        <OtherMonthlyChart months={months} series={visibleSeries} colorOf={colorOf} />
       </section>
 
       <section className={styles.card}>
@@ -591,20 +615,21 @@ function OtherIncomeOverview() {
   );
 }
 
-/* Other income stacked by source: the `top` ones in their own colours, the
-   rest folded into one gray segment. */
-function OtherMonthlyChart({ months, top, colorOf }) {
+/* Other income stacked by source, for whichever series the legend has on; the
+   scale and the tooltip follow what's drawn. */
+function OtherMonthlyChart({ months, series, colorOf }) {
   const [ref, width] = useMeasuredWidth();
   const [hover, setHover] = useState(null);
-  const segsOf = m => {
-    const rest = Object.entries(m.otherBySource).filter(([src]) => !top.includes(src)).reduce((s, [, v]) => s + v, 0);
-    return [...top.map(src => ({ key: src, value: m.otherBySource[src] || 0, color: colorOf(src) })), { key: 'rest', value: rest, color: OTHER }].filter(sg => sg.value > 0);
-  };
+  const segsOf = m => series
+    .map(s => ({ key: s.key, color: s.color, value: s.sources.reduce((sum, src) => sum + (m.otherBySource[src] || 0), 0) }))
+    .filter(sg => sg.value > 0);
+  const shownTotal = m => segsOf(m).reduce((sum, sg) => sum + sg.value, 0);
+  const shownSources = new Set(series.flatMap(s => s.sources));
   const H = 260;
   const pad = { top: 16, right: 8, bottom: 26, left: 48 };
   const innerW = width - pad.left - pad.right;
   const innerH = H - pad.top - pad.bottom;
-  const max = niceMax(Math.max(1, ...months.map(m => m.parts.other)));
+  const max = niceMax(Math.max(1, ...months.map(shownTotal)));
   const step = innerW / Math.max(1, months.length);
   const barW = Math.max(4, Math.min(34, step * 0.62));
   const y = v => pad.top + innerH - (v / max) * innerH;
@@ -647,15 +672,15 @@ function OtherMonthlyChart({ months, top, colorOf }) {
       </svg>
       {hover != null && months[hover] && (() => {
         const m = months[hover];
-        const rows = Object.entries(m.otherBySource).sort((a, b) => b[1] - a[1]);
+        const rows = Object.entries(m.otherBySource).filter(([src]) => shownSources.has(src)).sort((a, b) => b[1] - a[1]);
         const left = Math.min(width - 250, Math.max(0, pad.left + step * hover + step / 2 - 125));
         return (
           <div className={styles.tooltip} style={{ left, top: 4 }} data-testid="other-income-tooltip">
             <div className={styles.tooltipTitle}>{long(m.key)}{m.partial ? ' (so far)' : ''}</div>
-            {rows.length === 0 && <div className={styles.muted}>No other income</div>}
+            {rows.length === 0 && <div className={styles.muted}>{Object.keys(m.otherBySource).length ? 'Nothing from the sources shown' : 'No other income'}</div>}
             {rows.slice(0, 5).map(([src, v]) => <div key={src}><i style={{ background: colorOf(src) }} />{src}<b>{amt(v)}</b></div>)}
             {rows.length > 5 && <div className={styles.tooltipSub}>and {rows.length - 5} more</div>}
-            {rows.length > 0 && <div className={styles.tooltipTotal}>Total<b>{money(m.parts.other)}</b></div>}
+            {rows.length > 0 && <div className={styles.tooltipTotal}>Total<b>{money(shownTotal(m))}</b></div>}
           </div>
         );
       })()}
