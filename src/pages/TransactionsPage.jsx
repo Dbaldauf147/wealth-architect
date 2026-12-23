@@ -11,6 +11,7 @@ import { statementLookup, statementLabel, ordinal, txnKey as statementKey } from
 import { uncatOver20RecentCutoff, isUncatOver20Recent, countUncatOver20Recent } from '../lib/uncategorized';
 import { matchAmazonOrders, describeAmazonMatch, amazonOrderUrl, itemSummary, amazonImportStalled } from '../lib/amazonOrders';
 import CardChoiceModal from '../components/CardChoiceModal';
+import { RefreshButton } from '../components/SyncControls';
 import WatchVendorModal from '../components/WatchVendorModal';
 import { matchingWatchRules, watchRuleCounts, describeWatchRule } from '../lib/watchedVendors';
 import styles from './TransactionsPage.module.css';
@@ -2843,14 +2844,7 @@ export function TransactionsPage() {
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <button
-            className={styles.exportBtn}
-            onClick={() => window.location.reload()}
-            title="Reload the page to pull the latest version"
-          >
-            <span className="material-symbols-outlined">refresh</span>
-            Refresh
-          </button>
+          <RefreshButton className={styles.exportBtn} />
           <button
             className={styles.exportBtn}
             onClick={() => {

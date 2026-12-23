@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useEffect, useCallback, useMemo, u
 import { doc, onSnapshot, setDoc, updateDoc, collection, query, orderBy, limit } from 'firebase/firestore';
 import { fetchTransactions, fetchBalances, fetchBalanceHistory, computeAnalytics } from '../utils/sheets';
 import { db } from '../firebase';
+import { startSync, stepSync, finishSync } from '../lib/syncProgress';
 import { pendingApplications } from '../lib/alertMatch';
 import { matchAmazonOrders, applyAmazonCategories } from '../lib/amazonOrders';
 import {
@@ -1460,12 +1461,14 @@ export function DataProvider({ children }) {
     setSyncing(true);
     setError(null);
     setSyncError(null);
+    const tabs = [fetchTransactions(), fetchBalances(), fetchBalanceHistory()];
+    startSync(tabs.length);
+    // Rejections are handled by the Promise.all below; this only counts arrivals.
+    const count = () => { if (seq === loadSeqRef.current) stepSync(); };
+    tabs.forEach(p => p.then(count, () => {}));
+    let failure = null;
     try {
-      const [txns, bal, hist] = await Promise.all([
-        fetchTransactions(),
-        fetchBalances(),
-        fetchBalanceHistory(),
-      ]);
+      const [txns, bal, hist] = await Promise.all(tabs);
       if (seq !== loadSeqRef.current) return;
       const syncedAt = new Date();
       setRawTransactions(txns);
@@ -1481,6 +1484,7 @@ export function DataProvider({ children }) {
     } catch (err) {
       if (seq !== loadSeqRef.current) return;
       console.error('Failed to load sheet data:', err);
+      failure = err.message;
       // Only surface the error to consumers when we have nothing else to
       // show. With SWR cached data already on screen, a transient sync
       // failure shouldn't replace real numbers with an error page — but it
@@ -1491,6 +1495,7 @@ export function DataProvider({ children }) {
       if (seq === loadSeqRef.current) {
         setDataLoading(false);
         setSyncing(false);
+        finishSync(failure);
       }
     }
   }, []);
