@@ -446,8 +446,6 @@ function OtherIncomeOverview() {
   const hiddenSeries = series.filter(s => hidden.has(s.key));
   const totalOf = list => list.reduce((sum, s) => sum + s.sources.reduce((n, src) => n + totals[src], 0), 0);
   const otherPayers = payers.filter(p => !p.payroll);
-  const today = new Date(new Date().toDateString());
-  const upcoming = otherPayers.filter(p => p.nextExpected && p.nextExpected >= today).sort((a, b) => a.nextExpected - b.nextExpected);
   const best = complete.reduce((b, m) => (!b || m.parts.other > b.parts.other ? m : b), null);
   const shown = showAll ? deposits : deposits.slice(0, 15);
 
@@ -479,28 +477,6 @@ function OtherIncomeOverview() {
           Income that isn’t a paycheck: rent you receive, tax refunds, dividends and interest, and anything else in the Income bucket. The Income tab leaves dividends and interest out, so its “Other income” is lower.
         </div>
       </div>
-
-      {upcoming.length > 0 && (
-        <section className={styles.card} data-testid="other-income-upcoming">
-          <div className={styles.cardHead}>
-            <div>
-              <h2 className={styles.cardTitle}>Coming up</h2>
-              <div className={styles.cardHint}>Regular payers, by when the next payment should arrive.</div>
-            </div>
-          </div>
-          <ul className={styles.dueList}>
-            {upcoming.map(p => (
-              <li key={`${p.source}|${p.name}`}>
-                <span className="material-symbols-outlined">schedule</span>
-                <b>{p.name}</b>
-                <span className={styles.muted}>{p.source} · {p.cadence.label}</span>
-                <span className={styles.dueWhen}>around {day(p.nextExpected)}</span>
-                <span className={styles.num}>~{amt(p.typical)}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
 
       <section className={styles.card}>
         <div className={styles.cardHead}>
