@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeIncome, isRentReceived, payerKey, payerName, cadenceOf, monthKeysEnding, splitPaychecks, commissionTakeHome, forecastPayroll } from './income.js';
+import { computeIncome, INVESTMENT_SOURCE, isRentReceived, payerKey, payerName, cadenceOf, monthKeysEnding, splitPaychecks, commissionTakeHome, forecastPayroll } from './income.js';
 
 const tx = (date, amount, category, description, extra = {}) => ({ date, amount, category, description, account: 'Checking', ...extra });
 const d = (y, m, day) => new Date(y, m - 1, day);
@@ -193,6 +193,17 @@ describe('computeIncome — dividends and interest', () => {
     expect(r.investmentIncome.total).toBe(154.76);
     expect(m['2026-03'].investmentIncome).toBe(106.76);
     expect(m['2026-03'].cashFlowIncome).toBe(m['2026-03'].total + 120 + 106.76);
+  });
+
+  it('counts them as one source when asked, without counting them twice', () => {
+    const inc = computeIncome({ transactions: txns, incomeCategories: ['Paycheck', 'Income', 'Tax Refund/Payment', 'Dividends'], monthKeys: keys, today, includeInvestment: true });
+    const mi = Object.fromEntries(inc.months.map(x => [x.key, x]));
+    expect(mi['2026-03'].parts.other).toBe(1606.76);
+    expect(mi['2026-03'].otherBySource[INVESTMENT_SOURCE]).toBe(106.76);
+    expect(inc.sources.find(s => s.source === INVESTMENT_SOURCE).total).toBe(154.76);
+    expect(inc.deposits.filter(x => x.source === INVESTMENT_SOURCE)).toHaveLength(4);
+    expect(inc.investmentIncome.count).toBe(0);
+    for (const k of keys) expect(mi[k].cashFlowIncome).toBe(m[k].cashFlowIncome);
   });
 
   it('never treats a paycheck as interest', () => {
