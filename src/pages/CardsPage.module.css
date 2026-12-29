@@ -777,6 +777,36 @@
   line-height: 1.3;
 }
 
+/* A paycheck that didn't arrive on its payday. */
+.calendarChipFlagged {
+  box-shadow: 0 0 0 2px var(--color-warning);
+}
+
+.paydayAlert {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 4px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-warning);
+  border-radius: 8px;
+  background: rgba(232, 163, 23, 0.1);
+  color: var(--color-text-primary);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.paydayAlert > span {
+  color: var(--color-warning);
+  font-size: 20px;
+}
+
+.paydayAlert ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 /* Every chip opens its line items. */
 .calendarChip:hover {
   filter: brightness(0.92);

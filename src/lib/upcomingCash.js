@@ -54,10 +54,28 @@ function modeLatest(xs) {
   return [...n.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0];
 }
 
-/** Payroll that falls on a weekend lands the Friday before. */
+// Days banks don't settle deposits. A holiday on a Sunday is kept on Monday;
+// one on a Saturday isn't moved.
+function isBankHoliday(d) {
+  const m = d.getMonth() + 1;
+  const day = d.getDate();
+  const wd = d.getDay();
+  const nth = Math.ceil(day / 7);
+  const fixed = (mm, dd) => (m === mm && day === dd) || (m === mm && day === dd + 1 && wd === 1);
+  if (fixed(1, 1) || fixed(6, 19) || fixed(7, 4) || fixed(11, 11) || fixed(12, 25)) return true;
+  if (wd === 1) {
+    if ((m === 1 || m === 2) && nth === 3) return true; // Martin Luther King Jr., Presidents
+    if (m === 5 && day > 24) return true;               // Memorial
+    if (m === 9 && nth === 1) return true;              // Labor
+    if (m === 10 && nth === 2) return true;             // Columbus
+  }
+  return wd === 4 && m === 11 && nth === 4;             // Thanksgiving
+}
+
+/** Payroll that falls on a weekend or bank holiday lands the business day before. */
 export function businessDayOnOrBefore(d) {
   const out = startOfDay(d);
-  while (out.getDay() === 0 || out.getDay() === 6) out.setDate(out.getDate() - 1);
+  while (out.getDay() === 0 || out.getDay() === 6 || isBankHoliday(out)) out.setDate(out.getDate() - 1);
   return out;
 }
 
