@@ -47,6 +47,35 @@ export function linkBalancesToHistory(lines, balanceHistory) {
   });
 }
 
+// Accounts whose holdings moved into another one but which Tiller still lists at
+// their last balance. Left in, the same shares are counted twice.
+const SCHNEIDER_PLAN = 'Worldwide Employee Share Ownership Plan';
+const REPLACED_BY = new Map([
+  ['FREE SHARE', SCHNEIDER_PLAN],
+  ['2018 CLASSIC OFFER', SCHNEIDER_PLAN],
+  ['2019 CLASSIC OFFER', SCHNEIDER_PLAN],
+  ['2021 CLASSIC OFFER', SCHNEIDER_PLAN],
+  ['2022 CLASSIC OFFER', SCHNEIDER_PLAN],
+  ['2023 CLASSIC OFFER', SCHNEIDER_PLAN],
+  ['2024 CLASSIC OFFER', SCHNEIDER_PLAN],
+]);
+
+/**
+ * Take replaced accounts off a linked balance sheet, as long as the account that
+ * replaced them is on it. `replacedBy` maps history ids, old to new, so the past
+ * can keep the old accounts up to the day the new one starts.
+ */
+export function dropReplacedAccounts(lines) {
+  const kept = [];
+  const replacedBy = {};
+  for (const l of lines) {
+    const successor = !l.custom && lines.find(o => !o.custom && o.name === REPLACED_BY.get(l.name));
+    if (!successor) kept.push(l);
+    else if (l.historyId && successor.historyId) replacedBy[l.historyId] = successor.historyId;
+  }
+  return { lines: kept, replacedBy };
+}
+
 /** Remove the zero days of a feed dropout, so the last real balance carries. */
 function dropFeedGaps(byDay) {
   const days = [...byDay.keys()].sort((a, b) => a - b);
@@ -97,6 +126,15 @@ function readAccounts(balances, balanceHistory) {
   }
   // Assets only: a card reading $0 is a card that was paid off.
   for (const a of accounts.values()) if (a.side === 'asset') dropFeedGaps(a.byDay);
+  // A replaced account holds its last balance until its successor's first day,
+  // so the changeover isn't drawn as money leaving and coming back.
+  for (const [oldId, newId] of Object.entries(balances?.replacedBy || {})) {
+    const old = accounts.get(oldId);
+    const successor = accounts.get(newId);
+    if (!old || !successor) continue;
+    const d = new Date(successor.first);
+    old.last = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1).getTime();
+  }
   return accounts;
 }
 
@@ -128,9 +166,11 @@ export function buildDailyNetWorth({ balances, balanceHistory, today = new Date(
 
   // Accounts trickle in while the sheet is first being connected. Starting
   // before they've all arrived would draw that as money earned.
+  // A replacement isn't one of those arrivals: the account it replaced covers it.
+  const replacements = new Set(Object.values(balances.replacedBy || {}));
   let start = earliest;
-  for (const a of accounts.values()) {
-    if (a.first - earliest <= SETUP_DAYS * DAY) start = Math.max(start, a.first);
+  for (const [id, a] of accounts) {
+    if (!replacements.has(id) && a.first - earliest <= SETUP_DAYS * DAY) start = Math.max(start, a.first);
   }
 
   const end = startOfDay(today).getTime();

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { guessCategory, parseSheetDate, summarizeMonth } from './netWorthSnapshot';
-import { buildDailyNetWorth, buildMonthlyBalances, linkBalancesToHistory, netWorthOnDay } from './netWorthSeries';
+import { buildDailyNetWorth, buildMonthlyBalances, dropReplacedAccounts, linkBalancesToHistory, netWorthOnDay } from './netWorthSeries';
 
 const row = (date, account, balance, extra = {}) => ({ date, account, balance, accountNum: '', accountId: account, class: 'Asset', ...extra });
 const broker = { accountNum: 'xxxx1234', accountId: 'rh' };
@@ -121,5 +121,29 @@ describe('netWorthOnDay', () => {
     const h = [row('12/4/26', 'New Fund', 9), ...history];
     const balances = { assets: [{ name: 'New Fund', balance: 9, historyId: 'New Fund' }], liabilities: [] };
     expect(on(balances, 3, h).lines[0]).toMatchObject({ balance: null, today: 9 });
+  });
+});
+
+describe('replaced accounts', () => {
+  const PLAN = 'Worldwide Employee Share Ownership Plan';
+  const h = [
+    row('12/5/26', PLAN, 60), row('12/4/26', PLAN, 55),
+    row('12/2/26', 'FREE SHARE', 50), row('12/1/26', 'FREE SHARE', 40),
+  ];
+  const raw = [{ name: PLAN, balance: 60 }, { name: 'FREE SHARE', balance: 50 }];
+
+  it('count until the successor starts, then not at all', () => {
+    const { lines, replacedBy } = dropReplacedAccounts(linkBalancesToHistory(raw, h));
+    expect(lines.map(l => l.name)).toEqual([PLAN]);
+    const balances = { assets: lines, liabilities: [], replacedBy, totalAssets: 60, totalLiabilities: 0, netWorth: 60 };
+    const series = build(balances, h);
+    expect(series.map(p => p.netWorth)).toEqual([40, 50, 50, 55, 60, 60]);
+    for (const p of series) {
+      expect(netWorthOnDay({ balances, balanceHistory: h, t: p.t, today: new Date(2026, 11, 6) }).netWorth).toBe(p.netWorth);
+    }
+  });
+
+  it('stay when the successor is not on the sheet', () => {
+    expect(dropReplacedAccounts([raw[1]]).lines).toEqual([raw[1]]);
   });
 });
