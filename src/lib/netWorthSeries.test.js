@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { guessCategory, parseSheetDate, summarizeMonth } from './netWorthSnapshot';
-import { buildDailyNetWorth, buildMonthlyBalances, linkBalancesToHistory } from './netWorthSeries';
+import { buildDailyNetWorth, buildMonthlyBalances, linkBalancesToHistory, netWorthOnDay } from './netWorthSeries';
 
 const row = (date, account, balance, extra = {}) => ({ date, account, balance, accountNum: '', accountId: account, class: 'Asset', ...extra });
 const broker = { accountNum: 'xxxx1234', accountId: 'rh' };
@@ -97,4 +97,29 @@ describe('buildMonthlyBalances', () => {
 
 it('reads a two-digit year', () => {
   expect(parseSheetDate('12/9/26')).toEqual(new Date(2026, 11, 9));
+});
+
+describe('netWorthOnDay', () => {
+  const today = new Date(2026, 11, 6);
+  const on = (balances, d, h = history) => netWorthOnDay({ balances, balanceHistory: h, t: new Date(2026, 11, d).getTime(), today });
+
+  it('adds up to the chart on every day', () => {
+    const balances = sheet([{ name: 'Crypto', balance: 1000, custom: true }]);
+    const h = [...history, row('12/2/26', 'Old Savings', 7)];
+    for (const p of build(balances, h)) {
+      const s = on(balances, new Date(p.t).getDate(), h);
+      expect([s.assets, s.liabilities, s.netWorth]).toEqual([p.assets, p.liabilities, p.netWorth]);
+    }
+  });
+
+  it('says when a carried balance was posted', () => {
+    const [line] = on(sheet(), 2).lines;
+    expect(line).toMatchObject({ name: 'Robinhood individual (xxxx1234)', balance: 400, today: 440, asOf: new Date(2026, 11, 1).getTime() });
+  });
+
+  it('leaves an account blank before it was tracked', () => {
+    const h = [row('12/4/26', 'New Fund', 9), ...history];
+    const balances = { assets: [{ name: 'New Fund', balance: 9, historyId: 'New Fund' }], liabilities: [] };
+    expect(on(balances, 3, h).lines[0]).toMatchObject({ balance: null, today: 9 });
+  });
 });

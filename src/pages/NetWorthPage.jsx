@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useData } from '../contexts/DataContext';
+import { NetWorthDayModal } from '../components/NetWorthDayModal';
 import { NetWorthSnapshot } from '../components/NetWorthSnapshot';
 import { buildDailyNetWorth } from '../lib/netWorthSeries';
 import { AssetsPage } from './AssetsPage';
@@ -75,7 +76,10 @@ const PAGE_TABS = [
 ];
 
 export function NetWorthPage({ initialTab = 'trend' }) {
-  const { balances, balanceHistory, loading } = useData();
+  const { balances, balanceHistory, accountNicknames, loading } = useData();
+  // Days are held by timestamp, not index: changing the range re-indexes them.
+  const [hoverT, setHoverT] = useState(null);
+  const [openT, setOpenT] = useState(null);
   const [rangeId, setRangeId] = useState('1y');
   const [viewId, setViewId] = useState('networth');
   const [tabId, setTabId] = useState(PAGE_TABS.some(t => t.id === initialTab) ? initialTab : 'trend');
@@ -208,6 +212,64 @@ export function NetWorthPage({ initialTab = 'trend' }) {
     }
     return out;
   }, [chart]);
+
+  const hoverIdx = hoverT == null ? -1 : filtered.findIndex(p => p.t === hoverT);
+  const openIdx = openT == null ? -1 : series.findIndex(p => p.t === openT);
+  const closeDay = useCallback(() => setOpenT(null), []);
+  const stepDay = useCallback(
+    (by) => setOpenT(cur => series[series.findIndex(p => p.t === cur) + by]?.t ?? cur),
+    [series],
+  );
+
+  // The day under the pointer. Goes through the SVG's own matrix because the
+  // drawing is centred and scaled inside a wider element.
+  function dayAt(e) {
+    const svg = e.currentTarget.ownerSVGElement;
+    const x = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse()).x;
+    const frac = Math.min(1, Math.max(0, (x - pad.left) / innerW));
+    return filtered[Math.round(frac * (filtered.length - 1))].t;
+  }
+
+  function onChartKey(e) {
+    const last = filtered.length - 1;
+    const at = hoverIdx === -1 ? last : hoverIdx;
+    if (e.key === 'ArrowLeft') setHoverT(filtered[Math.max(0, at - 1)].t);
+    else if (e.key === 'ArrowRight') setHoverT(filtered[Math.min(last, at + 1)].t);
+    else if (e.key === 'Enter' || e.key === ' ') setOpenT(filtered[at].t);
+    else return;
+    e.preventDefault();
+  }
+
+  function renderHover() {
+    if (!chart || hoverIdx === -1) return null;
+    const p = filtered[hoverIdx];
+    const a = chart.pointsA[hoverIdx];
+    const b = chart.pointsB?.[hoverIdx];
+    const prev = hoverIdx > 0 ? filtered[hoverIdx - 1] : null;
+    const lines = viewId === 'breakdown'
+      ? [`Assets ${fmt(p.assets)}`, `Liabilities ${fmt(p.liabilities)}`]
+      : [fmt(p.netWorth), prev ? `${fmtSigned(p.netWorth - prev.netWorth)} from the day before` : null].filter(Boolean);
+    const w = 172;
+    const h = 40 + lines.length * 16;
+    const x = a.x + 12 + w > chartW ? a.x - 12 - w : a.x + 12;
+    const y = Math.min(a.y + 12, chartH - pad.bottom - h);
+    return (
+      <g pointerEvents="none" data-testid="networth-hover">
+        <line x1={a.x} x2={a.x} y1={pad.top} y2={chartH - pad.bottom}
+          stroke="var(--color-text-tertiary)" strokeOpacity={0.6} strokeWidth={1} />
+        <circle cx={a.x} cy={a.y} r={4.5} fill={viewId === 'breakdown' ? '#34d399' : 'var(--color-secondary, #0058be)'}
+          stroke="var(--color-surface, #fff)" strokeWidth={2} />
+        {b && <circle cx={b.x} cy={b.y} r={4.5} fill="#f87171" stroke="var(--color-surface, #fff)" strokeWidth={2} />}
+        <rect x={x} y={y} width={w} height={h} rx={8} fill="#0f172a" fillOpacity={0.94} />
+        <text x={x + 10} y={y + 17} fontSize={11} fill="#94a3b8">{fmtDateShort(new Date(p.t))}</text>
+        {lines.map((l, i) => (
+          <text key={i} x={x + 10} y={y + 33 + i * 16} fontSize={i === 0 || viewId === 'breakdown' ? 13 : 11}
+            fontWeight={i === 0 || viewId === 'breakdown' ? 700 : 400} fill="#fff">{l}</text>
+        ))}
+        <text x={x + 10} y={y + h - 7} fontSize={10} fill="#94a3b8">Click for every account</text>
+      </g>
+    );
+  }
 
   const tabBar = (
     <div className={styles.tabBar}>
@@ -372,20 +434,12 @@ export function NetWorthPage({ initialTab = 'trend' }) {
                 strokeWidth={2.25} strokeLinecap="round" strokeLinejoin="round" />
             )}
 
-            {dotPoints.map((p, i) => {
-              const orig = filtered[p.idx];
-              const label = viewId === 'breakdown'
-                ? `${fmtDateShort(new Date(orig.t))} — Assets ${fmt(orig.assets)} · Liabilities ${fmt(orig.liabilities)} · Net ${fmt(orig.netWorth)}`
-                : `${fmtDateShort(new Date(orig.t))} — ${fmt(orig.netWorth)}`;
-              return (
-                <circle key={i} cx={p.x} cy={p.y} r={3}
-                  fill="var(--color-surface, #fff)"
-                  stroke={viewId === 'breakdown' ? '#34d399' : 'var(--color-secondary, #0058be)'}
-                  strokeWidth={1.5}>
-                  <title>{label}</title>
-                </circle>
-              );
-            })}
+            {dotPoints.map((p, i) => (
+              <circle key={i} cx={p.x} cy={p.y} r={3}
+                fill="var(--color-surface, #fff)"
+                stroke={viewId === 'breakdown' ? '#34d399' : 'var(--color-secondary, #0058be)'}
+                strokeWidth={1.5} />
+            ))}
 
             {xAxisLabels.map((l, i) => (
               <text key={i} x={l.x} y={chartH - 10} textAnchor="middle"
@@ -395,6 +449,26 @@ export function NetWorthPage({ initialTab = 'trend' }) {
                   : { month: 'short', year: '2-digit' })}
               </text>
             ))}
+
+            {renderHover()}
+
+            {/* Takes the pointer for the whole plot, so any day can be picked,
+                not just the ones with a dot. */}
+            <rect
+              className={styles.hitArea}
+              x={pad.left} y={pad.top} width={innerW} height={innerH}
+              fill="transparent"
+              tabIndex={0} role="button"
+              aria-label="Net worth by day. Arrow keys move between days, Enter shows every account on that day."
+              data-testid="networth-hit"
+              onPointerMove={e => setHoverT(dayAt(e))}
+              onPointerLeave={() => setHoverT(null)}
+              onBlur={() => setHoverT(null)}
+              // The day in the tooltip, not a second reading: click coordinates
+              // are rounded and can land on the day next door. Touch has no hover.
+              onClick={e => setOpenT(hoverT ?? dayAt(e))}
+              onKeyDown={onChartKey}
+            />
           </svg>
         )}
 
@@ -437,6 +511,19 @@ export function NetWorthPage({ initialTab = 'trend' }) {
             <div className={styles.statSub}>{filtered.length} days</div>
           </div>
         </div>
+      )}
+
+      {openIdx !== -1 && (
+        <NetWorthDayModal
+          t={openT}
+          balances={balances}
+          balanceHistory={balanceHistory}
+          nicknames={accountNicknames}
+          onStep={stepDay}
+          canPrev={openIdx > 0}
+          canNext={openIdx < series.length - 1}
+          onClose={closeDay}
+        />
       )}
     </div>
   );

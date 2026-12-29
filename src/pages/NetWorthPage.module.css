@@ -229,3 +229,11 @@
   font-size: 12px;
   color: var(--color-text-secondary);
 }
+
+.hitArea {
+  cursor: pointer;
+}
+
+.hitArea:focus:not(:focus-visible) {
+  outline: none;
+}
