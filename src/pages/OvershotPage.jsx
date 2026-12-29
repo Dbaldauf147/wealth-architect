@@ -4,12 +4,8 @@ import { computeOvershot, monthsSpanned, expectedIncomeMonths, incomeBuckets, su
 import { buildCashPosition } from '../lib/cashPosition';
 import { CashBridgeReport } from '../components/CashBridgeReport';
 import { SurplusSplit } from '../components/SurplusSplit';
-import { UpcomingCashPlan } from '../components/UpcomingCashPlan';
-import { upcomingCardPayments } from '../lib/paymentReminder';
-import { countedAccountMatcher } from '../lib/cashBridge';
-import { detectPaychecks, detectCashBills, planUpcomingCash } from '../lib/upcomingCash';
 import { useCommissions } from '../hooks/useCommissions';
-import { expectedPayouts, monthLabel } from '../lib/commissions';
+import { expectedPayouts } from '../lib/commissions';
 import { computeIncome, commissionTakeHome, monthKeysEnding, monthKeyFor as incomeMonthKey } from '../lib/income';
 import { baseSalary, paySchedule } from '../lib/commissionSchedule';
 import { projectedMonth } from '../lib/overIncomeAlert';
@@ -35,12 +31,8 @@ const CASH_PREF_KEY = 'wa-overshot-cash-accounts';
 const RENT_PREF_KEY = 'wa-overshot-subtract-rent';
 const DETAIL_CATS_PREF_KEY = 'wa-overshot-month-categories';
 
-const RANGES = [
-  { months: 6, label: '6M' },
-  { months: 12, label: '12M' },
-  { months: 24, label: '24M' },
-  { months: 0, label: 'All' },
-];
+// The page covers this many complete months, plus the one in progress.
+const WINDOW_MONTHS = 12;
 
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTH_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -76,9 +68,8 @@ function niceMax(v) {
 }
 
 export function OvershotPage() {
-  const { transactions, balanceHistory, balances, incomeCategories, hiddenCards, statementCloseDays, accountNicknames, accountGroups, loading, spendMonthPrefs } = useData();
+  const { transactions, balanceHistory, incomeCategories, loading, spendMonthPrefs } = useData();
   const { payouts: commissionPayouts, commissions } = useCommissions();
-  const [range, setRange] = useState(12);
   const [surplusMode, setSurplusMode] = useState('flow'); // 'cash' | 'flow'
   // The monthly chart with rent taken out of both sides: a view preference,
   // kept in this browser only.
@@ -105,36 +96,15 @@ export function OvershotPage() {
   const result = useMemo(() => {
     if (!transactions?.length) return null;
     const today = new Date();
-    const all = monthsSpanned(transactions, today);
-    // The window is N complete months plus the one in progress.
-    const keys = range ? all.slice(-(range + 1)) : all;
+    const keys = monthsSpanned(transactions, today).slice(-(WINDOW_MONTHS + 1));
     return computeOvershot({ transactions, monthKeys: keys, today });
-  }, [transactions, range]);
+  }, [transactions]);
 
   const cash = useMemo(() => {
     if (!result || !balanceHistory?.length) return null;
     const pos = buildCashPosition({ balanceHistory, monthKeys: result.months.map(m => m.key), today: new Date(), overrides: cashOverrides });
     return pos.now ? pos : null;
   }, [result, balanceHistory, cashOverrides]);
-
-  // What's coming up: paychecks, card payments and bills paid from cash over
-  // the next few weeks, and which money pays for each. Card payments come
-  // from the same schedule the reminder email uses.
-  const upcoming = useMemo(() => {
-    if (!transactions?.length || !cash) return null;
-    const today = new Date();
-    const isCounted = countedAccountMatcher(cash.accounts);
-    const names = { ...(accountNicknames || {}), ...(accountGroups || {}) };
-    const plan = planUpcomingCash({
-      cashOnHand: cash.now.cash,
-      cardPayments: upcomingCardPayments({ transactions, balances, hiddenCards, nicknames: names, closeDays: statementCloseDays, asOf: today }),
-      paychecks: detectPaychecks({ transactions, incomeCategories, today }),
-      bills: detectCashBills({ transactions, isCashAccount: t => { const w = isCounted(t); return w.counted && w.kind === 'cash'; }, today }),
-      commissionPayouts,
-      today,
-    });
-    return { ...plan, cashAsOf: cash.now.asOf };
-  }, [transactions, cash, balances, hiddenCards, statementCloseDays, accountNicknames, accountGroups, incomeCategories, commissionPayouts]);
 
   // Payroll split into base and commission, exactly as the Income and
   // Commissions pages split it (every payroll deposit on record, not just
@@ -201,48 +171,19 @@ export function OvershotPage() {
   if (loading && !result) return <div className={styles.empty}>Loading transactions…</div>;
   if (!result || !result.months.length) return <div className={styles.empty}>No transactions yet.</div>;
 
-  const { months, summary, pace } = result;
+  const { months } = result;
   const complete = months.filter(m => !m.partial);
   // The month in progress against the income it's expected to bring in: what
   // has come in plus the paychecks still due. Only once there's a pay schedule.
   const projection = expectedIncome?.months.length
     ? projectedMonth({ month: months.find(m => m.partial), expected: expectedIncome.months })
     : null;
-  const newestFirst = [...months].reverse();
   const chart = { months, buckets, expected: expectedIncome?.months || [], projection };
   const shownChart = noRent ? subtractRent(chart) : chart;
   const hasRent = months.some(m => m.rent > 0);
 
   return (
     <div className={styles.page}>
-      <Hero summary={summary} complete={complete} cash={cash} />
-
-      {upcoming && <UpcomingCashPlan plan={upcoming} />}
-
-      <div className={styles.controls}>
-        <div className={styles.segment} role="group" aria-label="Time range">
-          {RANGES.map(r => (
-            <button
-              key={r.label}
-              type="button"
-              className={`${styles.segmentBtn} ${range === r.months ? styles.segmentActive : ''}`}
-              onClick={() => setRange(r.months)}
-            >
-              {r.label}
-            </button>
-          ))}
-        </div>
-        <div className={styles.controlsNote}>
-          Income and spending counted as on Cash Flow — transfers, card payments and investing are left out, refunds netted into their category.
-        </div>
-      </div>
-
-      {pace && <PaceCard pace={pace} />}
-
-      {expectedIncome?.months.length > 0 && (
-        <ExpectedIncomeCard data={expectedIncome} typicalSpending={pace?.typicalSpending ?? null} />
-      )}
-
       <section className={styles.card}>
         <div className={styles.cardHead}>
           <div>
@@ -282,7 +223,7 @@ export function OvershotPage() {
             <div className={styles.cardHint}>
               {surplusMode === 'cash'
                 ? 'Cash on hand minus what’s owed on your cards, at the end of each month. Below the line you’re underwater: the cards owe more than your accounts hold.'
-                : 'Income minus spending, added up month by month from the start of the range. Below the line, you’ve spent more than you’ve earned over the period.'}
+                : 'Income minus spending, added up month by month from the start of the chart. Below the line, you’ve spent more than you’ve earned over the period.'}
             </div>
           </div>
           <div className={styles.segment} role="group" aria-label="Surplus measure">
@@ -333,203 +274,7 @@ export function OvershotPage() {
           onToggleAccount={toggleAccount}
         />
       )}
-
-      <section className={styles.card}>
-        <div className={styles.cardHead}>
-          <div>
-            <h2 className={styles.cardTitle}>Month by month</h2>
-            <div className={styles.cardHint}>
-              For each month over, the day spending passed that month's income, and the categories that ran furthest above their typical month.
-            </div>
-          </div>
-        </div>
-        <div className={styles.tableWrap}>
-          <table className={styles.table} data-testid="overshot-table">
-            <thead>
-              <tr>
-                <th>Month</th>
-                <th className={styles.num}>Income</th>
-                <th className={styles.num}>Spending</th>
-                <th className={styles.num}>Net</th>
-                <th>Ran out of income</th>
-                <th>What pushed it over</th>
-              </tr>
-            </thead>
-            <tbody>
-              {newestFirst.map(m => (
-                <tr key={m.key} className={m.over && !m.partial ? styles.rowOver : ''} data-over={m.over && !m.partial ? 'true' : 'false'}>
-                  <td className={styles.nowrap}>
-                    {long(m.key)}
-                    {m.partial
-                      ? <div className={styles.muted}>in progress</div>
-                      : m.over && <div className={styles.overTag}><span className="material-symbols-outlined">trending_down</span>Over by {money(m.gap)}</div>}
-                  </td>
-                  <td className={styles.num}>{money(m.income)}</td>
-                  <td className={styles.num}>{money(m.spending)}</td>
-                  <td className={`${styles.num} ${m.net < 0 ? styles.negText : ''}`}>{signed(m.net)}</td>
-                  <td className={styles.nowrap}>
-                    {!m.partial && m.runOutDate ? dayOf(m.runOutDate) : '—'}
-                  </td>
-                  <td>
-                    {m.partial || !m.over ? <span className={styles.muted}>—</span> : m.drivers.length ? (
-                      <ul className={styles.drivers}>
-                        {m.drivers.map(d => (
-                          <li key={d.category}>
-                            <b>{d.category}</b> {money(d.amount)}
-                            <span className={styles.muted}> · {money(d.extra)} over its usual {money(d.typical)}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : <span className={styles.muted}>No single category ran high: spending was up across the board, or income came in low.</span>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
     </div>
-  );
-}
-
-function Hero({ summary, complete, cash }) {
-  const r = summary.rolling;
-  const head = {
-    above: 'You’re living above your means',
-    edge: `${summary.latest ? long(summary.latest) : 'Last month'} overshot, but you’re within your means overall`,
-    within: 'You’re living within your means',
-    none: 'Not enough history yet',
-  }[summary.status];
-  const sub = summary.status === 'above'
-    ? `Over the last three months you've spent ${money(r.spending)} a month against ${money(r.income)} of income.`
-    : summary.status === 'edge'
-      ? `Spending beat income that month, but over the last three months income still covers spending${r ? ` (${money(r.income)} in, ${money(r.spending)} out a month)` : ''}.`
-      : r
-        ? `Over the last three months income has averaged ${money(r.income)} a month and spending ${money(r.spending)}.`
-        : 'Income has covered spending in the months so far.';
-  const icon = { above: 'warning', edge: 'error', within: 'check_circle', none: 'hourglass_empty' }[summary.status];
-
-  return (
-    <div className={`${styles.hero} ${summary.status === 'above' ? styles.heroAbove : ''}`} data-testid="overshot-hero" data-status={summary.status}>
-      <div className={styles.heroLabel}>Overshot</div>
-      <h1 className={styles.heroTitle}>
-        <span className="material-symbols-outlined">{icon}</span>
-        {head}
-      </h1>
-      <p className={styles.heroSubtitle}>{sub}</p>
-      <div className={styles.heroStats}>
-        {cash && (
-          <Stat
-            value={signed(cash.now.net)}
-            label={cash.now.net < 0 ? 'Underwater' : 'Cash surplus'}
-            tone={cash.now.net < 0 ? 'bad' : 'good'}
-            sub={`${money(cash.now.cash)} cash · ${money(cash.now.debt)} owed on cards · ${dayOf(cash.now.asOf)}`}
-            testId="overshot-cash-now"
-          />
-        )}
-        <Stat value={`${summary.overCount} of ${summary.completeCount}`} label="Months over income" />
-        <Stat value={money(summary.totalGap)} label="Spent beyond income" />
-        <Stat
-          value={summary.currentStreak ? `${summary.currentStreak} mo` : 'None'}
-          label="Current streak"
-          sub={summary.longestStreak.length > 1 ? `Longest: ${summary.longestStreak.length} mo (${short(summary.longestStreak.start)} – ${short(summary.longestStreak.end)})` : null}
-        />
-        <Stat value={signed(summary.net)} label={`Net over ${complete.length} months`} />
-      </div>
-    </div>
-  );
-}
-
-function Stat({ value, label, sub, tone, testId }) {
-  return (
-    <div data-testid={testId}>
-      <div className={`${styles.heroStatValue} ${tone === 'bad' ? styles.heroBad : tone === 'good' ? styles.heroGood : ''}`}>{value}</div>
-      <div className={styles.heroStatLabel}>{label}</div>
-      {sub && <div className={styles.heroStatSub}>{sub}</div>}
-    </div>
-  );
-}
-
-/* What's coming in over the next few months, from the Commissions tab: base
-   salary twice a month plus each month-end's commission at its take-home
-   rate. Paydays already gone count what actually landed. */
-function ExpectedIncomeCard({ data, typicalSpending }) {
-  const { months, takeHome, base } = data;
-  const rate = Math.round((takeHome ?? 0.6) * 100);
-  const total = months.reduce((s, m) => s + m.total, 0);
-  const leftOver = typicalSpending == null ? null : total - typicalSpending * months.length;
-  return (
-    <section className={styles.card} data-testid="overshot-expected-income">
-      <div className={styles.cardHead}>
-        <div>
-          <h2 className={styles.cardTitle}>Expected income</h2>
-          <div className={styles.cardHint}>
-            From the Commissions tab’s pay schedule: base salary of {money(base.amount)} twice a month, plus each month-end’s commission at {rate}% take-home
-            {takeHome == null ? ' (a default, until there’s history to measure)' : ''}. Paychecks already in count what actually landed.
-            {' '}<b>{money(total)}</b> over the next {months.length} month{months.length === 1 ? '' : 's'}
-            {leftOver != null && <> — {leftOver >= 0 ? `${money(leftOver)} more than` : `${money(-leftOver)} short of`} {months.length} typical month{months.length === 1 ? '' : 's'} of spending ({money(typicalSpending)} a month)</>}.
-            {' '}Payroll only: other money in isn’t scheduled.
-          </div>
-        </div>
-      </div>
-      <div className={styles.tableWrap}>
-        <table className={styles.table} data-testid="overshot-expected-income-table">
-          <thead>
-            <tr>
-              <th>Month</th>
-              <th className={styles.num}>Already in</th>
-              <th className={styles.num}>Base still due</th>
-              <th className={styles.num}>Commission take-home</th>
-              <th className={styles.num}>Expected income</th>
-              {typicalSpending != null && <th className={styles.num}>vs typical spending</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {months.map(m => (
-              <tr key={m.key} data-over={m.leftOver != null && m.leftOver < 0 ? 'true' : 'false'}>
-                <td className={styles.nowrap}>
-                  {long(m.key)}
-                  {m.earnedMonth && m.commissionPreTax > 0 && (
-                    <div className={styles.muted}>
-                      {monthLabel(m.earnedMonth, { month: 'short' })} commission {money(m.commissionPreTax)} pre-tax{m.projected ? ' · projected' : ''}
-                    </div>
-                  )}
-                </td>
-                <td className={styles.num}>{m.received ? money(m.received) : <span className={styles.muted}>—</span>}</td>
-                <td className={styles.num}>{m.base ? money(m.base) : <span className={styles.muted}>—</span>}</td>
-                <td className={styles.num}>{m.commission ? money(m.commission) : <span className={styles.muted}>—</span>}</td>
-                <td className={styles.num}><b>{money(m.total)}</b></td>
-                {typicalSpending != null && (
-                  <td className={`${styles.num} ${m.leftOver < 0 ? styles.negText : ''}`}>{signed(m.leftOver)}</td>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  );
-}
-
-function PaceCard({ pace }) {
-  const pct = pace.share != null ? Math.round(pace.share * 100) : null;
-  const fill = Math.min(100, pct ?? 0);
-  return (
-    <section className={`${styles.card} ${styles.pace}`} data-testid="overshot-pace">
-      <div className={styles.paceText}>
-        <div className={styles.cardTitle}>{long(pace.key)} so far</div>
-        <div className={styles.cardHint}>
-          {money(pace.spending)} spent{pct != null && <> — {pct}% of a typical month's income ({money(pace.typicalIncome)})</>}
-          {pace.income > 0 && <>; {money(pace.income)} has come in</>}. {pace.daysLeft} day{pace.daysLeft === 1 ? '' : 's'} left.
-        </div>
-        {pace.alreadyOver && (
-          <div className={styles.overTag}><span className="material-symbols-outlined">warning</span>Already past a typical month's income</div>
-        )}
-      </div>
-      <div className={styles.paceBar} aria-hidden="true">
-        <div style={{ width: `${fill}%`, background: pace.alreadyOver ? CRITICAL : SPENDING }} />
-      </div>
-    </section>
   );
 }
 
