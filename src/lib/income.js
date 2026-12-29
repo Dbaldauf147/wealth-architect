@@ -34,6 +34,7 @@
 
 import { cashFlowMonthKey, isRentReceived, RENT_RECEIVED } from './cashflowExport.js';
 import { isPayroll } from './commissions.js';
+import { postedDate } from './categorize.js';
 
 const DAY = 86400000;
 const DEFAULT_INCOME = ['paycheck', 'income', 'tax refund/payment'];
@@ -145,7 +146,7 @@ export function commissionTakeHome(paychecks, payouts, today = new Date(), month
   let preTax = 0;
   for (const p of payouts || []) {
     if (p.payMonth < since || !(p.amount > 0)) continue;
-    const got = (paychecks || []).filter(c => c.key === p.payMonth).reduce((s, c) => s + c.commission, 0);
+    const got = (paychecks || []).filter(c => (c.date ? monthKeyFor(c.date) : c.key) === p.payMonth).reduce((s, c) => s + c.commission, 0);
     if (!got) continue;
     carried += got;
     preTax += p.amount;
@@ -166,7 +167,7 @@ export function commissionTakeHome(paychecks, payouts, today = new Date(), month
 export function forecastPayroll({ paychecks, payouts, takeHome, today = new Date(), ahead = 6 }) {
   const nowKey = monthKeyFor(today);
   const rate = takeHome ?? DEFAULT_TAKE_HOME;
-  const thisMonth = (paychecks || []).filter(p => p.key === nowKey);
+  const thisMonth = (paychecks || []).filter(p => monthKeyFor(p.date) === nowKey);
   const endIn = thisMonth.some(p => p.date.getDate() > 20);
   const midIn = thisMonth.some(p => p.date.getDate() <= 20);
   const upcoming = (payouts || [])
@@ -259,8 +260,9 @@ export function computeIncome({ transactions, incomeCategories, monthKeys, today
     if (isIncome) {
       allIncomeByMonth[key] = (allIncomeByMonth[key] || 0) + amount;
       if (inPrior.has(key)) priorTotal += amount;
-      const date = new Date(t.date);
-      if (isPayroll(t) && !isNaN(date)) payroll.push({ t, date, key, amount });
+      // The month it reports in is `key`; which payday it was is the day it posted.
+      const date = postedDate(t);
+      if (isPayroll(t) && date) payroll.push({ t, date, key, amount });
     }
     if (!inWindow.has(key)) continue;
     const date = new Date(t.date);

@@ -97,6 +97,11 @@ describe('postedDate', () => {
     expect(t.date).toBe('12/1/2026');
     expect(postedDate(t).toDateString()).toBe(new Date(2026, 10, 30).toDateString());
   });
+  it('a date from the picker is that day in every time zone', () => {
+    const [t] = applyOverrides([{ transactionId: 'p1', date: '11/30/2026', amount: 5036.73 }], {}, {}, { p1: '2026-12-01' });
+    expect(t).toMatchObject({ date: '12/1/2026', originalDate: '11/30/2026' });
+    expect(cashFlowMonthKey(t)).toBe('2026-12');
+  });
   it('is the date itself when nothing moved it, read as a local day', () => {
     expect(postedDate({ date: '2026-12-01' }).getDate()).toBe(1);
   });
