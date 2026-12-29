@@ -10,7 +10,6 @@ import { computeIncome, commissionTakeHome, monthKeysEnding, monthKeyFor as inco
 import { baseSalary, paySchedule } from '../lib/commissionSchedule';
 import { projectedMonth } from '../lib/overIncomeAlert';
 import { monthOutlook } from '../lib/monthOutlook';
-import { activeHidden } from '../lib/monthFilter';
 import styles from './OvershotPage.module.css';
 
 /* When spending overtakes income. Same income/spending definitions as Cash
@@ -130,17 +129,13 @@ export function OvershotPage() {
 
   const outlook = useMemo(() => {
     if (!picked || !transactions?.length) return null;
-    // The Spending tab's filter and expected totals, so the two pages agree.
-    const spendPrefs = { hidden: activeHidden(spendMonthPrefs, picked), expected: spendMonthPrefs?.expected || {} };
-    return monthOutlook({ transactions, incomeCategories, commissions, key: picked, today: new Date(), spendPrefs });
+    return monthOutlook({ transactions, incomeCategories, commissions, key: picked, today: new Date(), expected: spendMonthPrefs?.expected });
   }, [picked, transactions, incomeCategories, commissions, spendMonthPrefs]);
 
-  // Where the month in progress is headed, for the running surplus. That line
-  // counts all spending, so categories switched off on the Spending tab stay
-  // in here; your own expected amounts still stand in for the projection.
+  // Where the month in progress is headed, for the running surplus.
   const monthEnd = useMemo(() => {
     if (!transactions?.length) return null;
-    const o = monthOutlook({ transactions, incomeCategories, commissions, today: new Date(), spendPrefs: { hidden: [], expected: spendMonthPrefs?.expected || {} } });
+    const o = monthOutlook({ transactions, incomeCategories, commissions, today: new Date(), expected: spendMonthPrefs?.expected });
     return o?.net.projected == null ? null : o;
   }, [transactions, incomeCategories, commissions, spendMonthPrefs]);
 
@@ -621,11 +616,6 @@ function MonthDetail({ outlook, rentSubtracted, onClose }) {
           );
         })}
       </div>
-      {spending.hidden.length > 0 && (
-        <div className={styles.muted} style={{ marginTop: 10 }} data-testid="overshot-detail-hidden">
-          Left out, as switched off on the Spending tab: {spending.hidden.join(', ')}. With them, spending {status === 'current' ? 'so far' : 'that month'} is {money(spending.total)}, the bar above.
-        </div>
-      )}
       <div className={styles.detailNet} data-testid="overshot-detail-net">
         {status !== 'next' && <span>{status === 'current' ? 'Net so far' : 'Net'} <b className={net.actual < 0 ? styles.negText : ''}>{signed(net.actual)}</b></span>}
         <span>{status === 'past' ? 'Expected net' : 'Projected net'} <b className={net.projected < 0 ? styles.negText : ''}>{net.projected == null ? '—' : signed(net.projected)}</b></span>
