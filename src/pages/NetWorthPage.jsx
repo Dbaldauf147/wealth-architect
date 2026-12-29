@@ -17,12 +17,19 @@ function fmtSigned(n) {
   return sign + new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(Math.abs(n));
 }
 
-function fmtAxis(n) {
+// `step` is the gap between ticks: a close-up range needs the decimals that
+// tell neighbouring ticks apart, a wide one doesn't.
+function fmtAxis(n, step) {
   if (n == null || !Number.isFinite(n)) return '';
   const abs = Math.abs(n);
-  if (abs >= 1_000_000) return `$${(n / 1_000_000).toFixed(abs >= 10_000_000 ? 0 : 1)}M`;
-  if (abs >= 1_000) return `$${Math.round(n / 1_000)}k`;
-  return `$${Math.round(n)}`;
+  const sign = n < 0 ? '−' : '';
+  const scaled = (unit, suffix) => {
+    const decimals = Math.min(3, Math.max(0, Math.ceil(-Math.log10(step / unit / 2))));
+    return `${sign}$${(abs / unit).toFixed(decimals)}${suffix}`;
+  };
+  if (abs >= 1_000_000) return scaled(1_000_000, 'M');
+  if (abs >= 1_000) return scaled(1_000, 'k');
+  return `${sign}$${Math.round(abs)}`;
 }
 
 function fmtPct(n) {
@@ -143,13 +150,11 @@ export function NetWorthPage({ initialTab = 'trend' }) {
     const seriesB = viewId === 'breakdown' ? filtered.map(p => p.liabilities) : null;
 
     const values = seriesB ? [...seriesA, ...seriesB] : seriesA;
-    const rawMin = Math.min(...values, 0);
-    const rawMax = Math.max(...values, 0);
-    const span = Math.max(rawMax - rawMin, 1);
-    const padPct = 0.08;
-    // Leave no room below zero unless something actually goes there.
-    const yMin = rawMin < 0 ? rawMin - span * padPct : 0;
-    const yMax = rawMax + span * padPct;
+    // The lowest value in view is the bottom of the axis, so the line uses the
+    // whole height. A flat line gets a little room to sit in.
+    const yMin = Math.min(...values);
+    const rawMax = Math.max(...values);
+    const yMax = rawMax + Math.max((rawMax - yMin) * 0.08, 1);
 
     const tMin = filtered[0].t;
     const tMax = filtered[filtered.length - 1].t;
@@ -170,7 +175,7 @@ export function NetWorthPage({ initialTab = 'trend' }) {
     const pointsA = filtered.map((p, i) => ({ x: xPos(p.t), y: yPos(seriesA[i]), v: seriesA[i], t: p.t }));
     const pointsB = seriesB ? filtered.map((p, i) => ({ x: xPos(p.t), y: yPos(seriesB[i]), v: seriesB[i], t: p.t })) : null;
 
-    const baselineY = yPos(0);
+    const baselineY = yPos(yMin);
     const areaPathA = (() => {
       const top = smoothPath(pointsA);
       if (!top) return '';
@@ -403,7 +408,7 @@ export function NetWorthPage({ initialTab = 'trend' }) {
                     stroke="var(--color-text-tertiary)" strokeOpacity={0.18} strokeWidth={1} />
                   <text x={pad.left - 8} y={y + 4} textAnchor="end" fontSize={11}
                     fill="var(--color-text-tertiary)" fontFamily="var(--font-headline)">
-                    {fmtAxis(t)}
+                    {fmtAxis(t, chart.ticks[1] - chart.ticks[0])}
                   </text>
                 </g>
               );
