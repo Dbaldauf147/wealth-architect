@@ -1,0 +1,63 @@
+import { describe, it, expect } from 'vitest';
+import { buildDailyNetWorth, linkBalancesToHistory } from './netWorthSeries';
+
+const row = (date, account, balance, extra = {}) => ({ date, account, balance, accountNum: '', accountId: account, class: 'Asset', ...extra });
+const broker = { accountNum: 'xxxx1234', accountId: 'rh' };
+const card = { accountNum: 'xxxx5678', accountId: 'visa', class: 'Liability' };
+
+// Newest first, as the sheet is.
+const history = [
+  row('12/5/26', 'Robinhood individual', 440, broker),
+  row('12/5/26', 'Amazon Visa', 50, card),
+  row('12/3/26', 'Robinhood individual', 430, broker),
+  row('12/3/26', 'Robinhood individual', 425, broker), // earlier the same day
+  row('12/1/26', 'Robinhood Brokerage', 400, broker),  // before the rename
+  row('12/1/26', 'CREDIT CARD', 30, card),
+];
+
+const sheet = (custom = []) => {
+  const assets = linkBalancesToHistory([{ name: 'Robinhood individual (xxxx1234)', balance: 440 }, ...custom], history);
+  const liabilities = linkBalancesToHistory([{ name: 'Amazon Visa (xxxx5678)', balance: 50 }], history);
+  const totalAssets = assets.reduce((s, a) => s + a.balance, 0);
+  return { assets, liabilities, totalAssets, totalLiabilities: 50, netWorth: totalAssets - 50 };
+};
+const build = (balances, h = history, today = new Date(2026, 11, 6, 15)) =>
+  buildDailyNetWorth({ balances, balanceHistory: h, today });
+
+describe('buildDailyNetWorth', () => {
+  it('matches "Name (xxxx1234)" to history, across renames, for every day', () => {
+    const s = build(sheet());
+    expect(s.map(p => new Date(p.t).getDate())).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(s.map(p => p.netWorth)).toEqual([370, 370, 400, 400, 390, 390]);
+  });
+
+  it('counts hand-entered assets, and ends on the live net worth', () => {
+    const balances = sheet([{ name: 'Crypto', balance: 1000, custom: true }]);
+    const s = build(balances);
+    expect(s[0].netWorth).toBe(1370);
+    expect(s.at(-1).netWorth).toBe(balances.netWorth);
+    // Not merely overwritten: the day before already agrees.
+    expect(s.at(-2).netWorth).toBe(balances.netWorth);
+  });
+
+  it('keeps a closed account only until its last row', () => {
+    const h = [...history, row('12/1/26', 'Old Savings', 7)];
+    expect(build(sheet(), h).map(p => p.assets).slice(0, 2)).toEqual([407, 400]);
+  });
+
+  it('starts once the accounts connected at setup have all reported', () => {
+    const h = [...history, row('11/20/26', 'Old Savings', 7)];
+    expect(new Date(build(sheet(), h)[0].t)).toEqual(new Date(2026, 11, 1));
+  });
+
+  it('ignores a feed dropout but keeps a real withdrawal', () => {
+    const savings = (...vals) => vals.map((v, i) => row(`12/${i + 1}/26`, 'Savings', v)).reverse();
+    const assets = (h) => build({ assets: [{ name: 'Savings', balance: 1, historyId: 'Savings' }], liabilities: [] }, h).map(p => p.assets);
+    expect(assets(savings(100, 0, 0, 104, 104))).toEqual([100, 100, 100, 104, 104, 104]);
+    expect(assets(savings(100, 0, 0, 20, 20))).toEqual([100, 0, 0, 20, 20, 20]);
+  });
+
+  it('is empty without history', () => {
+    expect(build(sheet(), [])).toEqual([]);
+  });
+});

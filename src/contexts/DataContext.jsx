@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { doc, onSnapshot, setDoc, updateDoc, collection, query, orderBy, limit } from 'firebase/firestore';
+import { linkBalancesToHistory } from '../lib/netWorthSeries';
 import { fetchTransactions, fetchBalances, fetchBalanceHistory, computeAnalytics } from '../utils/sheets';
 import { db } from '../firebase';
 import { startSync, stepSync, finishSync } from '../lib/syncProgress';
@@ -1409,8 +1410,9 @@ export function DataProvider({ children }) {
   // first-class instead of a separate sidecar.
   const balances = useMemo(() => {
     if (!rawBalances) return rawBalances;
-    const assets = [...(rawBalances.assets || []), ...(customAssets || [])];
-    const liabilities = [...(rawBalances.liabilities || []), ...(customLiabilities || [])];
+    // Tied to their history here, while the names are still the real ones.
+    const assets = [...linkBalancesToHistory(rawBalances.assets, balanceHistory), ...(customAssets || [])];
+    const liabilities = [...linkBalancesToHistory(rawBalances.liabilities, balanceHistory), ...(customLiabilities || [])];
     // What Splitwise says you are net owed, as one line. It goes in on the side
     // it actually falls on rather than always as an asset, so a month where you
     // owe people reads as the liability it is. Worth knowing: the charge behind
@@ -1438,7 +1440,7 @@ export function DataProvider({ children }) {
     };
     // Scrambled after the customs merge so user-entered assets are covered too.
     return scrambler ? scrambleBalances(merged, scrambler) : merged;
-  }, [rawBalances, customAssets, customLiabilities, scrambler, splitwise, splitwisePrefs.inNetWorth]);
+  }, [rawBalances, balanceHistory, customAssets, customLiabilities, scrambler, splitwise, splitwisePrefs.inNetWorth]);
 
   // Used inside loadData() so we can suppress the error surface when the
   // background refresh fails but cached data is still on screen — better
