@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from 'react';
+import { importedOnDay } from '../lib/netWorthImport';
 import { netWorthOnDay } from '../lib/netWorthSeries';
 import dialog from './CategoryDrilldownModal.module.css';
 import styles from './NetWorthDayModal.module.css';
@@ -14,8 +15,12 @@ function Change({ value, debt = false }) {
   return <td className={`${styles.num} ${flat ? styles.flat : good ? styles.up : styles.down}`}>{fmtChange(value)}</td>;
 }
 
-/** Every account's balance on one day of the net worth chart, against today's. */
-export function NetWorthDayModal({ t, balances, balanceHistory, nicknames, onStep, canPrev, canNext, onClose }) {
+/**
+ * Every account's balance on one day of the net worth chart, against today's.
+ * `imported` is the imported history when the day comes from it; those accounts
+ * have no counterpart today, so only the net worth is compared.
+ */
+export function NetWorthDayModal({ t, balances, balanceHistory, imported, nicknames, onStep, canPrev, canNext, onClose }) {
   useEffect(() => {
     const onKey = e => {
       if (e.key === 'Escape') onClose();
@@ -26,7 +31,10 @@ export function NetWorthDayModal({ t, balances, balanceHistory, nicknames, onSte
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose, onStep, canPrev, canNext]);
 
-  const day = useMemo(() => netWorthOnDay({ balances, balanceHistory, t }), [balances, balanceHistory, t]);
+  const day = useMemo(
+    () => (imported ? importedOnDay(imported, t) : netWorthOnDay({ balances, balanceHistory, t })),
+    [imported, balances, balanceHistory, t],
+  );
 
   const section = (side, label, total, todayTotal) => {
     const debt = side === 'liability';
@@ -39,7 +47,7 @@ export function NetWorthDayModal({ t, balances, balanceHistory, nicknames, onSte
           <td>{label}</td>
           <td className={styles.num}>{fmt(total)}</td>
           <td className={styles.num}>{fmt(todayTotal)}</td>
-          <Change value={todayTotal - total} debt={debt} />
+          {total == null ? <td /> : <Change value={todayTotal - total} debt={debt} />}
         </tr>
         {lines.map(l => (
           <tr key={l.id}>
@@ -49,11 +57,15 @@ export function NetWorthDayModal({ t, balances, balanceHistory, nicknames, onSte
                 <span className={styles.note}>as of {fmtDay(l.asOf, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
               )}
               {l.noHistory && <span className={styles.note}>today&rsquo;s value, no history</span>}
-              {l.balance == null && <span className={styles.note}>not tracked on this day</span>}
+              {l.balance == null && !imported && <span className={styles.note}>not tracked on this day</span>}
             </td>
             <td className={styles.num}>{fmt(l.balance)}</td>
-            <td className={styles.num}>{fmt(l.today)}</td>
-            <Change value={(l.today || 0) - (l.balance || 0)} debt={debt} />
+            {imported ? <td colSpan={2} /> : (
+              <>
+                <td className={styles.num}>{fmt(l.today)}</td>
+                <Change value={(l.today || 0) - (l.balance || 0)} debt={debt} />
+              </>
+            )}
           </tr>
         ))}
       </tbody>
@@ -70,6 +82,7 @@ export function NetWorthDayModal({ t, balances, balanceHistory, nicknames, onSte
               {fmtDay(t, { weekday: 'short', month: 'long', day: 'numeric', year: 'numeric' })}
             </h2>
             <div className={styles.total}>{fmt(day.netWorth)}</div>
+            {imported && <div className={dialog.sub}>From {imported.fileName}</div>}
           </div>
           <div className={styles.buttons}>
             <button type="button" className={styles.step} onClick={() => onStep(-1)} disabled={!canPrev} aria-label="Previous day">

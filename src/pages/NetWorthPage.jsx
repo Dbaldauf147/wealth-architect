@@ -1,7 +1,10 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useData } from '../contexts/DataContext';
+import { NetWorthImport } from '../components/NetWorthImport';
 import { NetWorthDayModal } from '../components/NetWorthDayModal';
 import { NetWorthSnapshot } from '../components/NetWorthSnapshot';
+import { useNetWorthImport } from '../hooks/useNetWorthImport';
+import { importedSeries } from '../lib/netWorthImport';
 import { buildDailyNetWorth } from '../lib/netWorthSeries';
 import { AssetsPage } from './AssetsPage';
 import styles from './NetWorthPage.module.css';
@@ -83,7 +86,8 @@ const PAGE_TABS = [
 ];
 
 export function NetWorthPage({ initialTab = 'trend' }) {
-  const { balances, balanceHistory, accountNicknames, loading } = useData();
+  const { balances, balanceHistory, accountNicknames, loading, privacyMode, scrambleNetWorthImport } = useData();
+  const { imported: storedImport, save: saveImport, error: importError } = useNetWorthImport();
   // Days are held by timestamp, not index: changing the range re-indexes them.
   const [hoverT, setHoverT] = useState(null);
   const [openT, setOpenT] = useState(null);
@@ -93,9 +97,23 @@ export function NetWorthPage({ initialTab = 'trend' }) {
 
   // One point per day, every asset less every liability, ending on the same
   // figure as the headline.
-  const series = useMemo(
+  const tracked = useMemo(
     () => buildDailyNetWorth({ balances, balanceHistory }),
     [balances, balanceHistory],
+  );
+  // Imported history leads up to the first tracked day and stops there.
+  const trackedFrom = tracked[0]?.t ?? null;
+  const imported = useMemo(() => scrambleNetWorthImport(storedImport), [scrambleNetWorthImport, storedImport]);
+  const series = useMemo(
+    () => [...importedSeries(imported, trackedFrom), ...tracked],
+    [imported, trackedFrom, tracked],
+  );
+  // What today's debts are called, so a column of the same name maps as one.
+  const knownLiabilities = useMemo(
+    () => new Set((balances?.liabilities || [])
+      .flatMap(l => [l.name, accountNicknames?.[l.name]])
+      .filter(Boolean).map(n => n.toLowerCase())),
+    [balances, accountNicknames],
   );
 
   // Items with no recorded past sit in the line at today's value throughout;
@@ -111,11 +129,12 @@ export function NetWorthPage({ initialTab = 'trend' }) {
   const filtered = useMemo(() => {
     if (!series.length) return series;
     const opt = RANGE_OPTIONS.find(o => o.id === rangeId) || RANGE_OPTIONS[3];
-    if (!opt.days) return series;
+    // Days imported as a bare net worth figure have no split to draw.
+    if (!opt.days) return viewId === 'breakdown' ? series.filter(p => p.assets != null) : series;
     const cutoff = series[series.length - 1].t - opt.days * 24 * 60 * 60 * 1000;
-    const trimmed = series.filter(p => p.t >= cutoff);
+    const trimmed = series.filter(p => p.t >= cutoff && (viewId !== 'breakdown' || p.assets != null));
     return trimmed.length >= 2 ? trimmed : series.slice(-2);
-  }, [series, rangeId]);
+  }, [series, rangeId, viewId]);
 
   const stats = useMemo(() => {
     if (!filtered.length) return null;
@@ -492,6 +511,18 @@ export function NetWorthPage({ initialTab = 'trend' }) {
         </div>
       )}
 
+      {/* Hidden in demo mode, where the file's real figures would be on screen. */}
+      {!privacyMode && tracked.length > 0 && (
+        <NetWorthImport
+          imported={storedImport}
+          before={trackedFrom}
+          joinValue={tracked[0].netWorth}
+          knownLiabilities={knownLiabilities}
+          onSave={data => { saveImport(data); if (data) setRangeId('all'); }}
+          error={importError}
+        />
+      )}
+
       {/* Stat strip */}
       {stats && (
         <div className={styles.statGrid}>
@@ -525,6 +556,7 @@ export function NetWorthPage({ initialTab = 'trend' }) {
           balanceHistory={balanceHistory}
           nicknames={accountNicknames}
           onStep={stepDay}
+          imported={series[openIdx].imported ? imported : null}
           canPrev={openIdx > 0}
           canNext={openIdx < series.length - 1}
           onClose={closeDay}

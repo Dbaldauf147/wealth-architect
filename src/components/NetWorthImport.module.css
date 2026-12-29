@@ -1,0 +1,144 @@
+.zone {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 18px;
+  border: 1.5px dashed rgba(128, 128, 128, 0.4);
+  border-radius: var(--radius-xl);
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.zoneActive {
+  border-color: var(--color-secondary);
+  background: rgba(0, 88, 190, 0.06);
+}
+
+.zoneText {
+  flex: 1;
+  min-width: 220px;
+}
+
+.primary,
+.secondary {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 8px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.primary {
+  border: 1px solid var(--color-secondary);
+  background: var(--color-secondary);
+  color: #fff;
+}
+
+.primary:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.secondary {
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+}
+
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.options input[type='number'] {
+  width: 60px;
+}
+
+.options select,
+.options input[type='number'],
+.map select {
+  font: inherit;
+  font-size: 13px;
+  padding: 5px 8px;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  border-radius: 6px;
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+}
+
+.mapScroll {
+  max-height: 42vh;
+  overflow: auto;
+}
+
+.map {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.map th {
+  text-align: left;
+  font-size: 11px;
+  color: var(--color-text-tertiary);
+  padding: 6px 8px;
+}
+
+.map td {
+  padding: 6px 8px;
+  border-top: 1px solid rgba(128, 128, 128, 0.14);
+}
+
+.ignored td:not(:nth-child(2)) {
+  opacity: 0.5;
+}
+
+.samples {
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.preview {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--color-surface-alt);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.warn {
+  color: #b45309;
+}
+
+.error {
+  margin-top: 8px;
+  font-size: 13px;
+  color: #dc2626;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.replacing {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
