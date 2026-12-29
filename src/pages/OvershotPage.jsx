@@ -188,10 +188,6 @@ export function OvershotPage() {
         <div className={styles.cardHead}>
           <div>
             <h2 className={styles.cardTitle}>Income vs spending, by month</h2>
-            <div className={styles.cardHint}>
-              Shaded months are the ones where spending overtook income. Each income bar is split into base salary, commission and other income; hover a month for what the other income was, and click one to set its actual figures beside what was projected.
-              {projection && <> The month in progress shows its expected income as an outline: what has come in plus the paychecks still due on the Commissions tab’s schedule, base salary and commission apart. Next month is projected the same way.</>}
-            </div>
           </div>
           <div className={styles.legend}>
             {BUCKETS.map(b => <span key={b.id}><i style={{ background: b.color }} />{b.label}</span>)}

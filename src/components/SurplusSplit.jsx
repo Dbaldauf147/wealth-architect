@@ -17,10 +17,13 @@ import styles from './SurplusSplit.module.css';
    reference palette, validated as a pair; aqua sits under 3:1 on white, so
    the numbers are always one click away in the table view.
 
-   `investedOnly` (Overshot) drops the rest and charts just the invested part. */
+   `investedOnly` (Overshot) drops the rest and charts just the invested part,
+   green for a month that put money in and red for one that took it out. */
 
 const INVESTED = '#4a3aa7';
 const KEPT = '#1baf7a';
+const PUT_IN = '#1baf7a';
+const TAKEN_OUT = '#d03b3b';
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const short = key => { const [y, m] = key.split('-'); return `${MONTH_SHORT[m - 1]} ${y.slice(2)}`; };
 const money = n => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(Math.abs(n));
@@ -76,6 +79,10 @@ export function SurplusSplit({ months, transactions, title = 'Where the surplus 
     }
     return { ...m, segs, top: up, bottom: down };
   });
+  const segColor = s => {
+    if (investedOnly) return s.to > 0 ? PUT_IN : TAKEN_OUT;
+    return s.id === 'invested' ? INVESTED : KEPT;
+  };
   const hi = Math.max(0, ...bars.map(b => b.top), ...withCash.map(m => m.cashChange));
   const lo = Math.min(0, ...bars.map(b => b.bottom), ...withCash.map(m => m.cashChange));
   const step = niceStep(hi - lo || 1);
@@ -117,14 +124,16 @@ export function SurplusSplit({ months, transactions, title = 'Where the surplus 
       <div className={styles.head}>
         <div>
           <h2 className={styles.title}>{title}</h2>
-          <div className={styles.hint}>
-            {investedOnly
-              ? 'Money moved from your cash accounts into investments and retirement, less anything taken back out. Below the line, you took out more than you put in.'
-              : 'Each month’s surplus (income − spending) is either invested or kept as cash. Below the line is cash you drew down — often to invest, not to spend.'}
-          </div>
+          {!investedOnly && (
+            <div className={styles.hint}>
+              Each month’s surplus (income − spending) is either invested or kept as cash. Below the line is cash you
+              drew down — often to invest, not to spend.
+            </div>
+          )}
         </div>
         <div className={styles.legend}>
-          {!investedOnly && <span><i style={{ background: INVESTED }} />Invested</span>}
+          <span><i style={{ background: investedOnly ? PUT_IN : INVESTED }} />Invested</span>
+          {investedOnly && <span><i style={{ background: TAKEN_OUT }} />Taken out</span>}
           {!investedOnly && <span><i style={{ background: KEPT }} />Kept as cash</span>}
           {withCash.length > 0 && <span><i className={styles.markerKey} />Cash actually changed</span>}
           {transactions?.length > 0 && (
@@ -139,7 +148,7 @@ export function SurplusSplit({ months, transactions, title = 'Where the surplus 
 
       <div className={styles.tiles}>
         {!investedOnly && <Tile label="Surplus" value={signed(totals.surplus)} />}
-        <Tile label={investedOnly ? 'Net invested' : 'Invested'} value={signed(totals.invested)} swatch={INVESTED} />
+        <Tile label={investedOnly ? 'Net invested' : 'Invested'} value={signed(totals.invested)} swatch={investedOnly ? null : INVESTED} />
         {investedOnly && complete.length > 0 && (
           <Tile label="Average per full month" value={signed(complete.reduce((s, m) => s + (m.invested || 0), 0) / complete.length)} />
         )}
@@ -164,7 +173,7 @@ export function SurplusSplit({ months, transactions, title = 'Where the surplus 
                 const y0 = y(s.to);
                 // 2px surface gap between stacked segments.
                 const h = Math.max(0, y(s.from) - y0 - (b.segs.length > 1 ? 1 : 0));
-                return <rect key={s.id} x={cx(i) - barW / 2} y={y0} width={barW} height={h} rx={3} fill={s.id === 'invested' ? INVESTED : KEPT} opacity={b.partial ? 0.55 : 1} />;
+                return <rect key={s.id} x={cx(i) - barW / 2} y={y0} width={barW} height={h} rx={3} fill={segColor(s)} opacity={b.partial ? 0.55 : 1} />;
               })}
               {!investedOnly && b.cashChange != null && (
                 <line x1={cx(i) - barW / 2 - 4} x2={cx(i) + barW / 2 + 4} y1={y(b.cashChange)} y2={y(b.cashChange)} className={styles.marker} />
