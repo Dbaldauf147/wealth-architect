@@ -247,3 +247,29 @@ describe('computeIncome — rent received', () => {
     expect(m['2026-11'].cashFlowIncome).toBe(2664 + 3300 + 60);
   });
 });
+
+describe('a paycheck picked for another month', () => {
+  // Posted Nov 30 with the commission in it, counted in December.
+  const pay = (date, amount, extra) => tx(date, amount, 'Paycheck', 'ACME DES:PAYROLL', extra);
+  const txns = [
+    pay('10/15/2026', 2664), pay('10/30/2026', 4664), pay('11/13/2026', 2664),
+    pay('12/1/2026', 5064, { originalDate: '11/30/2026' }), pay('12/15/2026', 2664),
+  ];
+  const today = d(2026, 12, 29);
+  const r = computeIncome({ transactions: txns, incomeCategories: ['Paycheck'], monthKeys: monthKeysEnding('2026-12', 3), today });
+
+  it('reports in the picked month but keeps its payday', () => {
+    expect(r.months.map(m => m.total)).toEqual([7328, 2664, 7728]);
+    expect(r.months[2].parts).toMatchObject({ base: 5328, commission: 2400 });
+    const p = r.paychecks.find(x => x.amount === 5064);
+    expect(p.key).toBe('2026-12');
+    expect(p.date.getMonth()).toBe(10);
+  });
+  it('still sets the take-home rate against November’s commission', () => {
+    expect(commissionTakeHome(r.paychecks, [{ payMonth: '2026-11', amount: 4000 }, { payMonth: '2026-12', amount: 9000 }], today)).toBeCloseTo(0.6);
+  });
+  it('leaves December’s month-end paycheck still to come', () => {
+    const f = forecastPayroll({ paychecks: r.paychecks, payouts: [{ payMonth: '2026-12', amount: 1000, rows: [] }], takeHome: 0.6, today, ahead: 1 });
+    expect(f.months[0]).toMatchObject({ paychecks: 1, base: 2664, commission: 600 });
+  });
+});

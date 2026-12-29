@@ -84,6 +84,35 @@ export function applySubcategoryRulesToTransactions(txns, rules) {
   });
 }
 
+/** A transaction date as a local Date (a bare ISO date is not read as UTC). */
+export function parseTxnDate(value) {
+  if (!value) return null;
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [y, m, d] = value.split('-').map(Number);
+    return new Date(y, m - 1, d, 12);
+  }
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/**
+ * The day the money actually moved: the bank's own date, not one picked for
+ * reporting. Answering "which month is this for?" with December moves a Nov 30
+ * paycheck to Dec 1 for the charts, but it still landed on Nov 30 — and the
+ * payment calendar and paycheck detection are about when cash landed.
+ */
+export function postedDate(t) {
+  return parseTxnDate(t?.originalDate || t?.date);
+}
+
+/* A picked date as the sheet writes dates. The date picker stores 2026-12-01,
+   which `new Date` reads as midnight UTC — still Nov 30 in US time zones — so
+   a page in the browser and an email from the server put it in different months. */
+function sheetDate(value) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  return m ? `${Number(m[2])}/${Number(m[3])}/${m[1]}` : value;
+}
+
 export function applyOverrides(txns, overrides, subOverrides, dateOverrides) {
   const ov = overrides || {};
   const sub = subOverrides || {};
@@ -109,8 +138,8 @@ export function applyOverrides(txns, overrides, subOverrides, dateOverrides) {
     if (id && sub[id]) updated = { ...updated, subcategory: sub[id] };
     else if (fb && sub[fb]) updated = { ...updated, subcategory: sub[fb] };
     if (hasDate) {
-      if (id && dt[id]) updated = { ...updated, originalDate: t.date, date: dt[id] };
-      else if (fb && dt[fb]) updated = { ...updated, originalDate: t.date, date: dt[fb] };
+      if (id && dt[id]) updated = { ...updated, originalDate: t.date, date: sheetDate(dt[id]) };
+      else if (fb && dt[fb]) updated = { ...updated, originalDate: t.date, date: sheetDate(dt[fb]) };
     }
     return updated;
   });

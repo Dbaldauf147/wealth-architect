@@ -17,7 +17,9 @@
 
 import { cashFlowMonthKey, isRentIncome } from './cashflowExport.js';
 import { incomeCategorySet, isInvestmentIncome } from './income.js';
-import { txnFallbackKey } from './categorize.js';
+import { txnFallbackKey, parseTxnDate, postedDate } from './categorize.js';
+
+export { parseTxnDate, postedDate };
 
 // Asked only of transactions dated from here on: everything older has already
 // been reported, and a first launch shouldn't open on years of paychecks.
@@ -25,27 +27,6 @@ export const MONTH_FOR_SINCE = '2026-11-01';
 
 const pad = n => String(n).padStart(2, '0');
 const keyOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
-
-/** A transaction date as a local Date (a bare ISO date is not read as UTC). */
-export function parseTxnDate(value) {
-  if (!value) return null;
-  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    const [y, m, d] = value.split('-').map(Number);
-    return new Date(y, m - 1, d, 12);
-  }
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? null : d;
-}
-
-/**
- * The day the money actually moved: the bank's own date, not one picked for
- * reporting. Answering "which month is this for?" with December moves a Nov 30
- * paycheck to Dec 1 for the charts, but it still landed on Nov 30 — and the
- * payment calendar and paycheck detection are about when cash landed.
- */
-export function postedDate(t) {
-  return parseTxnDate(t?.originalDate || t?.date);
-}
 
 export function shiftMonthKey(key, n) {
   const [y, m] = key.split('-').map(Number);

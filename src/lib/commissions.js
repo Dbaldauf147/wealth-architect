@@ -16,6 +16,8 @@
 
    Pure: no React, no fetch. */
 
+import { postedDate } from './categorize.js';
+
 export const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
@@ -254,8 +256,8 @@ export function paychecksIn(transactions, payMonth) {
   for (const t of transactions || []) {
     const amount = Number(t.amount);
     if (!(amount >= 100) || !isPayroll(t)) continue;
-    const date = new Date(t.date);
-    if (isNaN(date) || date.getFullYear() !== y || date.getMonth() !== m - 1) continue;
+    const date = postedDate(t);
+    if (!date || date.getFullYear() !== y || date.getMonth() !== m - 1) continue;
     if (date.getDate() > 20) { if (!end || amount > end.amount) end = { date, amount }; }
     else if (!midMonth || amount > midMonth.amount) midMonth = { date, amount };
   }
