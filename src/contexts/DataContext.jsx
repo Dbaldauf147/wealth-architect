@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { doc, onSnapshot, setDoc, updateDoc, collection, query, orderBy, limit } from 'firebase/firestore';
+import { scrambleImport } from '../lib/netWorthImport';
 import { dropReplacedAccounts, linkBalancesToHistory } from '../lib/netWorthSeries';
 import { fetchTransactions, fetchBalances, fetchBalanceHistory, computeAnalytics } from '../utils/sheets';
 import { db } from '../firebase';
@@ -1310,6 +1311,12 @@ export function DataProvider({ children }) {
   // (another person's portfolio), so it can't leak real figures either.
   const scrambleTrades = useCallback(
     (stored) => (scrambler ? scrambleRobinhood(stored, scrambler) : stored),
+    [scrambler],
+  );
+
+  // Likewise for net worth history imported from a spreadsheet.
+  const scrambleNetWorthImport = useCallback(
+    (data) => (scrambler ? scrambleImport(data, scrambler) : data),
     [scrambler],
   );
 
@@ -2927,6 +2934,7 @@ export function DataProvider({ children }) {
     // demo mode is off, which keeps the call sites free of conditionals.
     revealTicker,
     scrambleTrades,
+    scrambleNetWorthImport,
     hiddenCount: hiddenIds.size,
   }), [
     transactions,
@@ -2979,6 +2987,7 @@ export function DataProvider({ children }) {
     privacyMode,
     revealTicker,
     scrambleTrades,
+    scrambleNetWorthImport,
     shownBalanceHistory,
     shownRobinhood,
     shownCustomAssets,
