@@ -218,3 +218,46 @@ export function buildMonthlyBalances({ balances, balanceHistory, today = new Dat
   }
   return { accounts, months };
 }
+
+/**
+ * The balance sheet as it stood on one day of the daily series, next to today's.
+ *
+ * Returns `{ assets, liabilities, netWorth, lines }`, where each line is
+ * `{ id, name, side, balance, today, asOf, noHistory }`:
+ * - `balance` is null when the account wasn't being tracked yet (or had closed).
+ * - `today` is null when it is no longer on the balance sheet.
+ * - `asOf` is the day the balance was actually posted, which is earlier than
+ *   the day asked for when it was carried forward; null on the live day.
+ * The totals always equal that day's point on the chart.
+ */
+export function netWorthOnDay({ balances, balanceHistory, t, today = new Date() }) {
+  const history = readAccounts(balances, balanceHistory);
+  const isToday = t >= startOfDay(today).getTime();
+
+  const lines = new Map();
+  const addLines = (rows, side) => (rows || []).forEach((l, i) => {
+    const id = l.historyId || `${side}:${i}`;
+    const line = lines.get(id);
+    if (line) line.today += l.balance || 0;
+    else lines.set(id, { id, name: l.name, side, balance: null, today: l.balance || 0, asOf: null, noHistory: !l.historyId });
+  });
+  addLines(balances?.assets, 'asset');
+  addLines(balances?.liabilities, 'liability');
+  for (const [id, a] of history) {
+    if (!lines.has(id)) lines.set(id, { id, name: a.name, side: a.side, balance: null, today: null, asOf: null, noHistory: false });
+  }
+
+  let assets = 0;
+  let liabilities = 0;
+  for (const line of lines.values()) {
+    const a = history.get(line.id);
+    if (isToday || !a) line.balance = line.today;
+    else if (!isClosedBy(a, t)) {
+      for (const day of a.byDay.keys()) if (day <= t && (line.asOf == null || day > line.asOf)) line.asOf = day;
+      if (line.asOf != null) line.balance = a.side === 'liability' ? Math.abs(a.byDay.get(line.asOf)) : a.byDay.get(line.asOf);
+    }
+    if (line.side === 'asset') assets += line.balance || 0;
+    else liabilities += line.balance || 0;
+  }
+  return { assets, liabilities, netWorth: assets - liabilities, lines: [...lines.values()] };
+}
