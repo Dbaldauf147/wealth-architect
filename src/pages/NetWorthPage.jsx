@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useData } from '../contexts/DataContext';
 import { NetWorthSnapshot } from '../components/NetWorthSnapshot';
+import { buildDailyNetWorth } from '../lib/netWorthSeries';
 import { AssetsPage } from './AssetsPage';
 import styles from './NetWorthPage.module.css';
 
@@ -79,53 +80,20 @@ export function NetWorthPage({ initialTab = 'trend' }) {
   const [viewId, setViewId] = useState('networth');
   const [tabId, setTabId] = useState(PAGE_TABS.some(t => t.id === initialTab) ? initialTab : 'trend');
 
-  // Walk the balance history forward, maintaining the latest known balance for
-  // each account. At every snapshot date emit a net-worth row using the
-  // forward-filled values so accounts that don't update on a given date still
-  // contribute. Liability accounts are subtracted by absolute value so we are
-  // resilient to Tiller's two conventions (some accounts record debt as a
-  // negative balance, others as a positive one — the Balances tab shows
-  // liabilities as positive numbers regardless).
-  const series = useMemo(() => {
-    if (!balanceHistory || balanceHistory.length === 0 || !balances) return [];
+  // One point per day, every asset less every liability, ending on the same
+  // figure as the headline.
+  const series = useMemo(
+    () => buildDailyNetWorth({ balances, balanceHistory }),
+    [balances, balanceHistory],
+  );
 
-    const classification = {};
-    for (const a of balances.assets || []) {
-      if (!a.custom && a.name) classification[a.name] = 'asset';
-    }
-    for (const l of balances.liabilities || []) {
-      if (!l.custom && l.name) classification[l.name] = 'liability';
-    }
-
-    const rows = [];
-    for (const r of balanceHistory) {
-      if (!r.date || !r.account) continue;
-      const side = classification[r.account];
-      if (!side) continue;
-      const t = new Date(r.date).getTime();
-      if (!Number.isFinite(t)) continue;
-      rows.push({ t, account: r.account, side, balance: r.balance || 0 });
-    }
-    if (!rows.length) return [];
-    rows.sort((a, b) => a.t - b.t);
-
-    const running = new Map();
-    const dailyMap = new Map();
-    for (const r of rows) {
-      running.set(r.account, { side: r.side, balance: r.balance });
-      const dayKey = new Date(r.t);
-      dayKey.setHours(0, 0, 0, 0);
-      const k = dayKey.getTime();
-      let assets = 0, liabilities = 0;
-      for (const v of running.values()) {
-        if (v.side === 'asset') assets += v.balance;
-        else liabilities += Math.abs(v.balance);
-      }
-      dailyMap.set(k, { t: k, assets, liabilities, netWorth: assets - liabilities });
-    }
-
-    return [...dailyMap.values()].sort((a, b) => a.t - b.t);
-  }, [balanceHistory, balances]);
+  // Items with no recorded past sit in the line at today's value throughout;
+  // the note under the chart names them.
+  const flatItems = useMemo(
+    () => [...(balances?.assets || []), ...(balances?.liabilities || [])]
+      .filter(a => !a.historyId && Math.abs(a.balance || 0) >= 0.5),
+    [balances],
+  );
 
   // Apply the active range pill by trimming to the last N days. ALL uses the
   // full series.
@@ -175,7 +143,8 @@ export function NetWorthPage({ initialTab = 'trend' }) {
     const rawMax = Math.max(...values, 0);
     const span = Math.max(rawMax - rawMin, 1);
     const padPct = 0.08;
-    const yMin = rawMin - span * padPct;
+    // Leave no room below zero unless something actually goes there.
+    const yMin = rawMin < 0 ? rawMin - span * padPct : 0;
     const yMax = rawMax + span * padPct;
 
     const tMin = filtered[0].t;
@@ -220,6 +189,10 @@ export function NetWorthPage({ initialTab = 'trend' }) {
     return out;
   }, [chart, filtered]);
 
+  // Under about six months the ticks fall within the same month or two, so they
+  // need the day to tell them apart.
+  const shortRange = !!chart && chart.tMax - chart.tMin < 170 * 24 * 60 * 60 * 1000;
+
   // Pick a handful of evenly-spaced points to render hover dots. With many
   // history rows the chart can get noisy; the dots are visual anchors, not
   // every snapshot.
@@ -235,54 +208,6 @@ export function NetWorthPage({ initialTab = 'trend' }) {
     }
     return out;
   }, [chart]);
-
-  // TEMP DIAGNOSTIC: reconcile the current-balances net worth (hero) against the
-  // subset of accounts the chart is actually able to plot. The chart only counts
-  // an account if it is non-custom AND its exact name appears in Balance History
-  // (see the `series` memo). This surfaces every account that contributes to the
-  // hero total but is missing from the charted series, and why.
-  const reconcile = useMemo(() => {
-    if (!balances) return null;
-    const histNames = new Set();
-    const histNorm = new Map(); // normalized name -> original history name
-    for (const r of balanceHistory || []) {
-      if (r && r.account) {
-        histNames.add(r.account);
-        histNorm.set(String(r.account).trim().toLowerCase(), r.account);
-      }
-    }
-    const rows = [];
-    const add = (a, side) => {
-      if (!a || !a.name) return;
-      const exact = histNames.has(a.name);
-      const norm = String(a.name).trim().toLowerCase();
-      const nearMatch = !exact && histNorm.has(norm) ? histNorm.get(norm) : null;
-      const contribution = side === 'asset' ? (a.balance || 0) : -Math.abs(a.balance || 0);
-      // A row is charted only when it is non-custom AND has an exact-name match.
-      const charted = exact && !a.custom;
-      let reason = 'charted';
-      if (!charted) {
-        if (a.custom) reason = 'custom (excluded)';
-        else if (nearMatch) reason = 'name mismatch';
-        else reason = 'no history rows';
-      }
-      rows.push({ name: a.name, side, custom: !!a.custom, balance: a.balance || 0, contribution, charted, nearMatch, reason });
-    };
-    for (const a of balances.assets || []) add(a, 'asset');
-    for (const l of balances.liabilities || []) add(l, 'liability');
-
-    let inChart = 0, missing = 0, missingCustom = 0, missingMismatch = 0, missingNoHistory = 0;
-    for (const r of rows) {
-      if (r.charted) { inChart += r.contribution; continue; }
-      missing += r.contribution;
-      if (r.custom) missingCustom += r.contribution;
-      else if (r.nearMatch) missingMismatch += r.contribution;
-      else missingNoHistory += r.contribution;
-    }
-    // Culprits first: uncharted rows by descending absolute contribution.
-    rows.sort((a, b) => (a.charted - b.charted) || (Math.abs(b.contribution) - Math.abs(a.contribution)));
-    return { rows, inChart, missing, missingCustom, missingMismatch, missingNoHistory, total: balances.netWorth ?? 0 };
-  }, [balances, balanceHistory]);
 
   const tabBar = (
     <div className={styles.tabBar}>
@@ -465,7 +390,9 @@ export function NetWorthPage({ initialTab = 'trend' }) {
             {xAxisLabels.map((l, i) => (
               <text key={i} x={l.x} y={chartH - 10} textAnchor="middle"
                 fontSize={11} fill="var(--color-text-secondary)" fontFamily="var(--font-headline)">
-                {new Date(l.t).toLocaleDateString('en-US', { month: 'short', year: '2-digit' })}
+                {new Date(l.t).toLocaleDateString('en-US', shortRange
+                  ? { month: 'short', day: 'numeric' }
+                  : { month: 'short', year: '2-digit' })}
               </text>
             ))}
           </svg>
@@ -478,6 +405,13 @@ export function NetWorthPage({ initialTab = 'trend' }) {
           </div>
         )}
       </div>
+
+      {flatItems.length > 0 && (
+        <div className={styles.chartNote}>
+          {flatItems.map(a => `${a.name} (${fmt(a.balance)})`).join(', ')}
+          {flatItems.length === 1 ? ' has' : ' have'} no balance history, so today&rsquo;s value is used for every day.
+        </div>
+      )}
 
       {/* Stat strip */}
       {stats && (
@@ -500,55 +434,7 @@ export function NetWorthPage({ initialTab = 'trend' }) {
           <div className={styles.statCard}>
             <div className={styles.statLabel}>Average</div>
             <div className={styles.statValue}>{fmt(stats.avg)}</div>
-            <div className={styles.statSub}>{filtered.length} snapshots</div>
-          </div>
-        </div>
-      )}
-
-      {/* TEMP DIAGNOSTIC — remove after root-causing the net-worth/chart gap. */}
-      {reconcile && (
-        <div style={{
-          marginTop: 24, padding: 16, borderRadius: 12,
-          border: '1px solid var(--color-text-tertiary)', borderColor: 'rgba(128,128,128,0.3)',
-          background: 'rgba(128,128,128,0.06)', fontFamily: 'var(--font-headline)',
-        }}>
-          <div style={{ fontWeight: 700, marginBottom: 4 }}>🔎 Net-worth reconciliation (temporary)</div>
-          <div style={{ fontSize: 13, lineHeight: 1.7, marginBottom: 12, opacity: 0.85 }}>
-            Hero total (all current balances): <b>{fmt(reconcile.total)}</b><br />
-            In chart (non-custom + exact history match): <b>{fmt(reconcile.inChart)}</b><br />
-            Missing from chart: <b>{fmtSigned(reconcile.missing)}</b>
-            {'  '}— custom {fmtSigned(reconcile.missingCustom)}
-            {' · '}name mismatch {fmtSigned(reconcile.missingMismatch)}
-            {' · '}no history rows {fmtSigned(reconcile.missingNoHistory)}
-          </div>
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ borderCollapse: 'collapse', fontSize: 12, width: '100%' }}>
-              <thead>
-                <tr style={{ textAlign: 'left', opacity: 0.7 }}>
-                  <th style={{ padding: '4px 10px 4px 0' }}>Account</th>
-                  <th style={{ padding: '4px 10px' }}>Side</th>
-                  <th style={{ padding: '4px 10px', textAlign: 'right' }}>Contribution</th>
-                  <th style={{ padding: '4px 10px' }}>In chart?</th>
-                  <th style={{ padding: '4px 10px' }}>Reason / near-match</th>
-                </tr>
-              </thead>
-              <tbody>
-                {reconcile.rows.map((r, i) => (
-                  <tr key={i} style={{
-                    borderTop: '1px solid rgba(128,128,128,0.18)',
-                    background: r.charted ? 'transparent' : 'rgba(248,113,113,0.10)',
-                  }}>
-                    <td style={{ padding: '4px 10px 4px 0' }}>{r.name}</td>
-                    <td style={{ padding: '4px 10px' }}>{r.side}</td>
-                    <td style={{ padding: '4px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmtSigned(r.contribution)}</td>
-                    <td style={{ padding: '4px 10px' }}>{r.charted ? '✓' : '—'}</td>
-                    <td style={{ padding: '4px 10px' }}>
-                      {r.reason}{r.nearMatch ? ` → history has "${r.nearMatch}"` : ''}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className={styles.statSub}>{filtered.length} days</div>
           </div>
         </div>
       )}
