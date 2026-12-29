@@ -22,6 +22,7 @@ import {
   paycheckPaidBreakdown, paycheckProjectedBreakdown, rentBreakdown,
 } from '../lib/calendarBreakdown';
 import { useHsa } from '../hooks/useHsa';
+import { foldCards, splitByCard, cardFinder, parseAccountName } from '../lib/cardAccounts';
 import { CARDS_VIEW_KEY } from '../lib/cardsView';
 import styles from './CardsPage.module.css';
 
@@ -140,20 +141,6 @@ function ColorSwatch({ color, label, custom, onChange, onReset }) {
 //   • digits — last 4 digits found anywhere in the string
 // A "full" key combines both for the strong match; the digit suffix alone
 // serves as a fallback when one side omits the alphabetic core, etc.
-function parseAccountName(s) {
-  const lower = (s || '').toLowerCase();
-  const digitMatch = lower.match(/\d{4,}(?!.*\d)/);
-  const digits = digitMatch ? digitMatch[0].slice(-4) : '';
-  const core = lower
-    .replace(/[(){}\[\],./\\_*×-]+/g, ' ')
-    .replace(/\d+/g, ' ')
-    .replace(/\bx+\b/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const full = digits ? `${core}#${digits}` : core;
-  return { full, core, digits };
-}
-
 /* Payment History's Audit column: how many charges the estimate got wrong for
    this payment, and their net effect. Opens the per-charge breakdown. */
 /* Under the audit: how the schedule's current method — the statement cycle —
@@ -349,8 +336,9 @@ export function CardsPage() {
         customColor: !!calendarColors?.[l.name],
       });
     }
-    return out;
-  }, [balances, calendarColors]);
+    // A renamed or reissued card is still one card (lib/cardAccounts).
+    return foldCards(out, { transactions, hiddenCards, nicknames: { ...(accountNicknames || {}), ...(accountGroups || {}) } });
+  }, [balances, calendarColors, transactions, hiddenCards, accountNicknames, accountGroups]);
 
   // The list every downstream computation uses. When showHidden is on, the
   // full list is exposed so the user sees what hiding currently affects;
@@ -368,58 +356,23 @@ export function CardsPage() {
     [allCreditCards, hiddenSet],
   );
 
-  // Build two lookup maps from the canonical card list:
-  //  • by full key (core+digits) — strong match
-  //  • by last-4 digits — fallback for cases where the alphabetic core diverges
-  //    between Balances ("Cash Rewards (xxxx9568)") and Transactions
-  //    ("BoA Cash Rewards 9568"). Ambiguous digit collisions are skipped.
-  const cardLookup = useMemo(() => {
-    const byFull = new Map();
-    const byDigits = new Map();
-    const ambiguousDigits = new Set();
-    for (const c of creditCards) {
-      const { full, digits } = parseAccountName(c.name);
-      if (full) byFull.set(full, c.name);
-      if (digits) {
-        if (byDigits.has(digits) && byDigits.get(digits) !== c.name) {
-          ambiguousDigits.add(digits);
-        } else {
-          byDigits.set(digits, c.name);
-        }
-      }
-    }
-    return { byFull, byDigits, ambiguousDigits };
-  }, [creditCards]);
-
   // Transactions that belong to credit card accounts, with t.account rewritten
-  // to the canonical card name so every downstream lookup just works.
+  // to the canonical card name so every downstream lookup just works. Matched
+  // against every card, then narrowed to the ones shown.
   const cardTransactions = useMemo(() => {
-    const { byFull, byDigits, ambiguousDigits } = cardLookup;
-    if (!transactions?.length || (!byFull.size && !byDigits.size)) return [];
-    const out = [];
-    for (const t of transactions) {
-      const { full, digits } = parseAccountName(t.account);
-      let canonical = byFull.get(full);
-      if (!canonical && digits && !ambiguousDigits.has(digits)) {
-        canonical = byDigits.get(digits);
-      }
-      if (canonical) {
-        out.push(t.account === canonical ? t : { ...t, account: canonical });
-      }
-    }
-    return out;
-  }, [transactions, cardLookup]);
+    const shown = new Set(creditCards.map(c => c.name));
+    return splitByCard(transactions, allCreditCards).onCards.filter(t => shown.has(t.account));
+  }, [transactions, allCreditCards, creditCards]);
 
   /* Each card's statement closing day, decided the way the Transactions page's
      Statement column decides it: the day set there, else the estimate from the
      card's payments. Set days are keyed by the raw account name, so they're
      looked up through the same name matching as cardTransactions. */
   const closeDays = useMemo(() => {
-    const { byFull, byDigits, ambiguousDigits } = cardLookup;
+    const find = cardFinder(creditCards);
     const setFor = new Map();
     for (const [raw, day] of Object.entries(statementCloseDays || {})) {
-      const { full, digits } = parseAccountName(raw);
-      const canonical = byFull.get(full) || (digits && !ambiguousDigits.has(digits) ? byDigits.get(digits) : null);
+      const canonical = find(raw, accountNumbers?.[raw]);
       if (canonical && !setFor.has(canonical)) setFor.set(canonical, day);
     }
     const byCard = new Map();
@@ -432,7 +385,7 @@ export function CardsPage() {
       out.set(card.name, resolveCloseDay({ transactions: byCard.get(card.name) || [], setDay: setFor.get(card.name) }));
     }
     return out;
-  }, [cardTransactions, creditCards, cardLookup, statementCloseDays]);
+  }, [cardTransactions, creditCards, accountNumbers, statementCloseDays]);
 
   // Spending by card account (only expenses, i.e. negative amounts)
   const spendByCard = useMemo(() => {
@@ -2156,9 +2109,6 @@ function CashSummary({ months, span, setSpan, displayName, hasRent }) {
       <div className={styles.summaryHead}>
         <div>
           <div className={styles.matrixTitle} style={{ padding: 0 }}>Income vs. card bills &amp; rent</div>
-          <div className={styles.summaryHint}>
-            Paychecks against what leaves for card bills{hasRent ? ' and net rent (rent paid − rent received)' : ''}, by the day the money moves. Includes what’s still expected, as on the calendar. A card’s confidence is how often the same estimate came within {Math.round(BAND * 100)}% of the actual bill on its past statements; hover for each bill.
-          </div>
         </div>
         <div className={styles.summarySpan} role="group" aria-label="Months shown">
           {[1, 2].map(n => (

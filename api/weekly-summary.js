@@ -76,6 +76,7 @@ async function fetchTransactionsFromSheet() {
       category: obj['Category'] || '',
       amount: parseFloat((obj['Amount'] || '0').replace(/[$,]/g, '')) || 0,
       account: obj['Account'] || '',
+      accountNum: obj['Account #'] || '',
       institution: obj['Institution'] || '',
       transactionId: obj['Transaction ID'] || '',
       // Full Description is what many category rules match against (the short

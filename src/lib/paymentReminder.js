@@ -7,71 +7,12 @@
    cards due and the user's paying-account balance. */
 
 import { buildCardSchedule } from './cardSchedule.js';
-
-// Tolerant card-name parser, mirrors the one in CardsPage and the API
-// payment-reminder function. Kept here so the client preview path
-// doesn't have to import either of those.
-function parseAccountName(s) {
-  const lower = (s || '').toLowerCase();
-  const digitMatch = lower.match(/\d{4,}(?!.*\d)/);
-  const digits = digitMatch ? digitMatch[0].slice(-4) : '';
-  const core = lower
-    .replace(/[(){}\[\],./\\_*×-]+/g, ' ')
-    .replace(/\d+/g, ' ')
-    .replace(/\bx+\b/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const full = digits ? `${core}#${digits}` : core;
-  return { full, core, digits };
-}
-
-function deriveCardsFromLiabilities(balances) {
-  if (!balances || !Array.isArray(balances.liabilities)) return [];
-  const seen = new Set();
-  const out = [];
-  for (const l of balances.liabilities) {
-    const key = parseAccountName(l.name).full;
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    out.push({ name: l.name });
-  }
-  return out;
-}
-
-/** Maps a raw account name to the card it belongs to, or null. */
-function cardMatcher(cards) {
-  const byFull = new Map();
-  const byDigits = new Map();
-  const ambiguous = new Set();
-  for (const c of cards) {
-    const { full, digits } = parseAccountName(c.name);
-    if (full) byFull.set(full, c.name);
-    if (digits) {
-      if (byDigits.has(digits) && byDigits.get(digits) !== c.name) ambiguous.add(digits);
-      else byDigits.set(digits, c.name);
-    }
-  }
-  return (name) => {
-    const { full, digits } = parseAccountName(name);
-    return byFull.get(full) || (digits && !ambiguous.has(digits) ? byDigits.get(digits) : null) || null;
-  };
-}
-
-function canonicalizeTransactionAccounts(transactions, cards) {
-  const match = cardMatcher(cards);
-  const out = [];
-  for (const t of transactions || []) {
-    const canonical = match(t.account);
-    if (canonical) out.push(t.account === canonical ? t : { ...t, account: canonical });
-    else out.push(t);
-  }
-  return out;
-}
+import { cardFinder, cardsFromBalances, canonicalizeTransactionAccounts } from './cardAccounts.js';
 
 /** Closing days the user set (config.statementCloseDays) are keyed by the raw
  *  account name from the Transactions page; the schedule wants card names. */
 export function canonicalizeCloseDays(closeDays, cards) {
-  const match = cardMatcher(cards || []);
+  const match = cardFinder(cards);
   const out = {};
   for (const [raw, day] of Object.entries(closeDays || {})) {
     const card = match(raw);
@@ -380,7 +321,7 @@ export function previewPaymentReminder(opts) {
     closeDays = {},
   } = opts || {};
 
-  const cards = deriveCardsFromLiabilities(balances);
+  const cards = cardsFromBalances(balances, { transactions, hiddenCards, nicknames });
   if (cards.length === 0) return null;
 
   const canonical = canonicalizeTransactionAccounts(transactions, cards);
@@ -428,7 +369,7 @@ export function previewPaymentReminder(opts) {
  */
 export function upcomingCardPayments(opts) {
   const { transactions, balances, hiddenCards, nicknames = {}, closeDays = {}, asOf = new Date() } = opts || {};
-  const cards = deriveCardsFromLiabilities(balances);
+  const cards = cardsFromBalances(balances, { transactions, hiddenCards, nicknames });
   if (!cards.length) return [];
   const canonical = canonicalizeTransactionAccounts(transactions, cards);
   const schedule = buildCardSchedule({ cards, transactions: canonical, asOf, closeDays: canonicalizeCloseDays(closeDays, cards) });
