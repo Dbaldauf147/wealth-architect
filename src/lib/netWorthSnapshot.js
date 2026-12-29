@@ -54,8 +54,8 @@ const MONTH_NAMES = [
 ];
 
 /**
- * Parse the date strings Tiller writes into Balance History. Both `2026-04-30`
- * and `4/30/2026` show up depending on the sheet's locale. Built as local
+ * Parse the date strings Tiller writes into Balance History. Both `2026-04-30`,
+ * `4/30/2026` and `4/30/26` show up depending on the sheet's locale. Built as local
  * dates on purpose — `new Date('2026-04-01')` is UTC midnight, which lands in
  * March for anyone west of Greenwich and would file the row under the wrong
  * month.
@@ -65,8 +65,8 @@ export function parseSheetDate(value) {
   const s = String(value).trim();
   let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
   if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(s);
-  if (m) return new Date(Number(m[3]), Number(m[1]) - 1, Number(m[2]));
+  m = /^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})(?!\d)/.exec(s);
+  if (m) return new Date(m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]), Number(m[1]) - 1, Number(m[2]));
   const d = new Date(s);
   return Number.isFinite(d.getTime()) ? d : null;
 }
@@ -123,64 +123,19 @@ export function guessCategory(account, assetClass) {
  */
 export function guessLiquidCategory(account, assetClass, category) {
   if (category !== CATEGORY_LIQUID) return null;
-  if (assetClass === 'Cash') return LIQUID_CASH;
+  if (assetClass === 'Cash' || account?.splitwise) return LIQUID_CASH;
   if (assetClass === 'Stocks') return LIQUID_STOCKS_HOUSE;
   if (CASH_PATTERNS.test(account?.name || '')) return LIQUID_CASH;
   return LIQUID_STOCKS_HOUSE;
 }
 
-// ── Monthly balances ─────────────────────────────────────────────────────
-
-/**
- * Collapse Balance History into one forward-filled balance per account per
- * month.
- *
- * A month's entry holds every account's balance as of the last snapshot on or
- * before that month's end — so an account that only reports quarterly still
- * counts in the months between. `reported` records which accounts actually
- * posted a row inside the month, which is what separates "this balance is
- * current" from "this balance is the last one we saw".
- *
- * Months with no snapshots at all are absent from the result; they'd be pure
- * carry-forward with nothing to say.
- *
- * @param {Array<{date: string, account: string, balance: number}>} balanceHistory
- * @returns {Array<{key: string, balances: Map<string, number>, reported: Set<string>}>}
- *   ascending by month.
- */
-export function buildMonthlyBalances(balanceHistory) {
-  const rows = [];
-  for (const r of balanceHistory || []) {
-    if (!r || !r.account || !r.date) continue;
-    const d = parseSheetDate(r.date);
-    if (!d) continue;
-    rows.push({ t: d.getTime(), key: monthKeyOf(d), account: r.account, balance: r.balance || 0 });
-  }
-  if (!rows.length) return [];
-  rows.sort((a, b) => a.t - b.t);
-
-  const months = [];
-  const running = new Map();
-  let currentKey = null;
-  let reported = null;
-
-  for (const r of rows) {
-    if (r.key !== currentKey) {
-      if (currentKey) months.push({ key: currentKey, balances: new Map(running), reported });
-      currentKey = r.key;
-      reported = new Set();
-    }
-    running.set(r.account, r.balance);
-    reported.add(r.account);
-  }
-  if (currentKey) months.push({ key: currentKey, balances: new Map(running), reported });
-  return months;
-}
+// ── Monthly roll-up ──────────────────────────────────────────────────────
+// The balances themselves come from buildMonthlyBalances in netWorthSeries.js.
 
 /**
  * Roll a month's balances up into the summary lines.
  *
- * `classify(name)` returns `{ category, liquidCategory }` for an account.
+ * `balances` maps an account id to its balance, and `classify(id)` returns `{ category, liquidCategory }` for an account.
  * Amounts are taken at face value except liabilities, which are summed by
  * absolute value — Tiller records debt as negative on some accounts and
  * positive on others, and the difference is a data-entry accident, not a
@@ -199,9 +154,9 @@ export function summarizeMonth(balances, classify, saleTaxRate = DEFAULT_SALE_TA
   };
   if (!balances) return finishSummary(out, saleTaxRate);
 
-  for (const [name, value] of balances) {
+  for (const [id, value] of balances) {
     const amount = value || 0;
-    const { category, liquidCategory } = classify(name);
+    const { category, liquidCategory } = classify(id);
     if (category === CATEGORY_RETIREMENT) out.retirement += amount;
     else if (category === CATEGORY_NON_LIQUID) out.nonLiquid += amount;
     else if (category === CATEGORY_LIABILITIES) out.liabilities += Math.abs(amount);

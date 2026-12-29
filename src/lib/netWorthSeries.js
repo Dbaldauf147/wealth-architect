@@ -1,4 +1,6 @@
-// Daily net worth: every asset less every liability, one point per day.
+// Net worth over time: every asset less every liability, by day for the Trend
+// chart and by month for the Monthly Snapshot. Both read the same per-account
+// history, so the two views can't disagree.
 //
 // The Balances tab and the Balance History tab don't spell an account the same
 // way. Balances writes "Robinhood individual (xxxx1234)"; Balance History
@@ -7,7 +9,7 @@
 // the name alone silently drops nearly everything. The Account ID survives
 // both, so that is what an account is keyed by here.
 
-import { parseSheetDate } from './netWorthSnapshot.js';
+import { monthKeyOf, parseSheetDate } from './netWorthSnapshot.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 // Accounts connected within this long of the first row were set up together.
@@ -66,6 +68,42 @@ function dropFeedGaps(byDay) {
 const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 
 /**
+ * Balance History grouped by account: key -> { name, side, first, last, byDay }.
+ * `side` comes from the balance sheet when the account is on it, otherwise from
+ * the sheet's own Class column.
+ */
+function readAccounts(balances, balanceHistory) {
+  const sideOf = new Map();
+  for (const a of balances?.assets || []) if (a.historyId) sideOf.set(a.historyId, 'asset');
+  for (const l of balances?.liabilities || []) if (l.historyId) sideOf.set(l.historyId, 'liability');
+
+  const accounts = new Map();
+  for (const r of balanceHistory || []) {
+    if (!r?.account) continue;
+    const d = parseSheetDate(r.date);
+    if (!d) continue;
+    const t = startOfDay(d).getTime();
+    const key = historyKey(r);
+    let acct = accounts.get(key);
+    if (!acct) {
+      const side = sideOf.get(key) || (/liability/i.test(r.class || '') ? 'liability' : 'asset');
+      acct = { name: balancesLabel(r), side, open: sideOf.has(key), first: t, last: t, byDay: new Map() };
+      accounts.set(key, acct);
+    }
+    acct.first = Math.min(acct.first, t);
+    acct.last = Math.max(acct.last, t);
+    // Newest first, so the first row seen for a day is that day's last reading.
+    if (!acct.byDay.has(t)) acct.byDay.set(t, r.balance || 0);
+  }
+  // Assets only: a card reading $0 is a card that was paid off.
+  for (const a of accounts.values()) if (a.side === 'asset') dropFeedGaps(a.byDay);
+  return accounts;
+}
+
+/** Has this account left the balance sheet by day `t`? */
+const isClosedBy = (acct, t) => !acct.open && t > acct.last;
+
+/**
  * One row per calendar day, from the day every originally-connected account had
  * reported through today: `{ t, assets, liabilities, netWorth }`.
  *
@@ -80,41 +118,13 @@ const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 export function buildDailyNetWorth({ balances, balanceHistory, today = new Date() }) {
   if (!balances || !balanceHistory?.length) return [];
 
-  const sideOf = new Map();
-  let fixedAssets = 0;
-  let fixedLiabilities = 0;
-  for (const a of balances.assets || []) {
-    if (a.historyId) sideOf.set(a.historyId, 'asset');
-    else fixedAssets += a.balance || 0;
-  }
-  for (const l of balances.liabilities || []) {
-    if (l.historyId) sideOf.set(l.historyId, 'liability');
-    else fixedLiabilities += Math.abs(l.balance || 0);
-  }
+  const sum = (lines) => (lines || []).reduce((n, l) => n + (l.historyId ? 0 : l.balance || 0), 0);
+  const fixedAssets = sum(balances.assets);
+  const fixedLiabilities = sum(balances.liabilities);
 
-  const accounts = new Map(); // key -> { side, first, last, byDay }
-  let earliest = Infinity;
-  for (const r of balanceHistory) {
-    if (!r?.account) continue;
-    const d = parseSheetDate(r.date);
-    if (!d) continue;
-    const t = startOfDay(d).getTime();
-    const key = historyKey(r);
-    let acct = accounts.get(key);
-    if (!acct) {
-      const side = sideOf.get(key) || (/liability/i.test(r.class || '') ? 'liability' : 'asset');
-      acct = { side, first: t, last: t, byDay: new Map() };
-      accounts.set(key, acct);
-    }
-    acct.first = Math.min(acct.first, t);
-    acct.last = Math.max(acct.last, t);
-    // Newest first, so the first row seen for a day is that day's last reading.
-    if (!acct.byDay.has(t)) acct.byDay.set(t, r.balance || 0);
-    earliest = Math.min(earliest, t);
-  }
+  const accounts = readAccounts(balances, balanceHistory);
   if (!accounts.size) return [];
-  // Assets only: a card reading $0 is a card that was paid off.
-  for (const a of accounts.values()) if (a.side === 'asset') dropFeedGaps(a.byDay);
+  const earliest = Math.min(...[...accounts.values()].map(a => a.first));
 
   // Accounts trickle in while the sheet is first being connected. Starting
   // before they've all arrived would draw that as money earned.
@@ -133,7 +143,7 @@ export function buildDailyNetWorth({ balances, balanceHistory, today = new Date(
     let liabilities = fixedLiabilities;
     for (const [key, a] of accounts) {
       if (a.byDay.has(t)) running.set(key, a.byDay.get(t));
-      if (!running.has(key) || (t > a.last && !sideOf.has(key))) continue;
+      if (!running.has(key) || isClosedBy(a, t)) continue;
       // Tiller records debt as negative on some accounts, positive on others.
       if (a.side === 'asset') assets += running.get(key);
       else liabilities += Math.abs(running.get(key));
@@ -150,4 +160,61 @@ export function buildDailyNetWorth({ balances, balanceHistory, today = new Date(
     };
   }
   return out;
+}
+
+/**
+ * Month-end balances per account, for the Monthly Snapshot.
+ *
+ * Returns `{ accounts, months }`:
+ * - `accounts`: Map id -> { id, name, side, custom, splitwise }. Named as the
+ *   balance sheet names it, which is what nicknames and asset classes are saved
+ *   under. The id is what tells accounts apart: names repeat.
+ * - `months`: ascending `[{ key, balances: Map id -> balance, reported: Set }]`,
+ *   every month from the first row through today. `reported` holds the accounts
+ *   that posted a balance that month rather than carrying one forward.
+ *
+ * Same rules as the daily series: lines with no history hold today's value
+ * throughout, and the current month is the live balance sheet.
+ */
+export function buildMonthlyBalances({ balances, balanceHistory, today = new Date() }) {
+  const history = readAccounts(balances, balanceHistory);
+  if (!balances || !history.size) return { accounts: new Map(), months: [] };
+
+  const accounts = new Map();
+  const live = new Map();
+  const addLines = (lines, side) => (lines || []).forEach((l, i) => {
+    const id = l.historyId || `${side}:${i}`;
+    // A second line for one account adds to it; the first one names it.
+    if (!accounts.has(id)) accounts.set(id, { id, name: l.name, side, custom: !!l.custom, splitwise: !!l.splitwise });
+    live.set(id, (live.get(id) || 0) + (l.balance || 0));
+  });
+  addLines(balances.assets, 'asset');
+  addLines(balances.liabilities, 'liability');
+  const fixed = [...accounts.keys()].filter(id => !history.has(id));
+  for (const [id, a] of history) {
+    if (!accounts.has(id)) accounts.set(id, { id, name: a.name, side: a.side, custom: false, splitwise: false });
+  }
+
+  const readings = [...history].map(([id, a]) => ({ id, a, days: [...a.byDay].sort((x, y) => x[0] - y[0]), next: 0, value: null }));
+  const first = new Date(Math.min(...[...history.values()].map(a => a.first)));
+  const currentKey = monthKeyOf(today);
+  const months = [];
+  for (let m = new Date(first.getFullYear(), first.getMonth(), 1); monthKeyOf(m) <= currentKey; m = new Date(m.getFullYear(), m.getMonth() + 1, 1)) {
+    const key = monthKeyOf(m);
+    const monthEnd = new Date(m.getFullYear(), m.getMonth() + 1, 0).getTime();
+    const values = new Map();
+    const reported = new Set(fixed);
+    for (const r of readings) {
+      while (r.next < r.days.length && r.days[r.next][0] <= monthEnd) {
+        const [t, balance] = r.days[r.next++];
+        r.value = balance;
+        if (t >= m.getTime()) reported.add(r.id);
+      }
+      if (r.value != null && !isClosedBy(r.a, monthEnd)) values.set(r.id, r.value);
+    }
+    for (const id of fixed) values.set(id, live.get(id));
+    if (key === currentKey) for (const [id, v] of live) values.set(id, v);
+    months.push({ key, balances: values, reported });
+  }
+  return { accounts, months };
 }

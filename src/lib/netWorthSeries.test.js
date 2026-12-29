@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { buildDailyNetWorth, linkBalancesToHistory } from './netWorthSeries';
+import { guessCategory, parseSheetDate, summarizeMonth } from './netWorthSnapshot';
+import { buildDailyNetWorth, buildMonthlyBalances, linkBalancesToHistory } from './netWorthSeries';
 
 const row = (date, account, balance, extra = {}) => ({ date, account, balance, accountNum: '', accountId: account, class: 'Asset', ...extra });
 const broker = { accountNum: 'xxxx1234', accountId: 'rh' };
@@ -60,4 +61,40 @@ describe('buildDailyNetWorth', () => {
   it('is empty without history', () => {
     expect(build(sheet(), [])).toEqual([]);
   });
+});
+
+describe('buildMonthlyBalances', () => {
+  const h = [...history, row('10/15/26', 'Robinhood Brokerage', 300, broker), row('10/15/26', 'CREDIT CARD', 20, card)];
+  const custom = { name: 'Crypto', balance: 1000, custom: true };
+  const run = (balances, rows = h) => buildMonthlyBalances({ balances, balanceHistory: rows, today: new Date(2026, 11, 6) });
+  const summary = ({ accounts, months }) => months.map(m => summarizeMonth(m.balances, id => ({ category: guessCategory(accounts.get(id)) })));
+
+  it('counts a renamed account once and a card as a debt', () => {
+    const r = run(sheet());
+    expect([...r.accounts.values()].map(a => [a.name, a.side])).toEqual([
+      ['Robinhood individual (xxxx1234)', 'asset'], ['Amazon Visa (xxxx5678)', 'liability'],
+    ]);
+    // November posted nothing, so it carries October.
+    expect(r.months.map(m => [m.key, m.reported.size])).toEqual([['2026-10', 2], ['2026-11', 0], ['2026-12', 2]]);
+    expect(summary(r).map(s => s.netWorth)).toEqual([280, 280, 390]);
+    expect(summary(r).map(s => s.liabilities)).toEqual([20, 20, 50]);
+  });
+
+  it('agrees with the headline and with the daily series at month end', () => {
+    const balances = sheet([custom]);
+    const s = summary(run(balances));
+    const daily = build(balances, h);
+    expect(s.at(-1).netWorth).toBe(balances.netWorth);
+    expect(s[1].netWorth).toBe(daily.find(p => p.t === new Date(2026, 10, 30).getTime()).netWorth);
+  });
+
+  it('keeps two accounts that share a name apart', () => {
+    const rows = [row('12/1/26', 'Securities', 5, { accountId: 'a' }), row('12/1/26', 'Securities', 7, { accountId: 'b' })];
+    const r = run({ assets: [{ name: 'X', balance: 5, historyId: 'a' }, { name: 'X', balance: 7, historyId: 'b' }], liabilities: [] }, rows);
+    expect(summary(r)[0].netWorth).toBe(12);
+  });
+});
+
+it('reads a two-digit year', () => {
+  expect(parseSheetDate('12/9/26')).toEqual(new Date(2026, 11, 9));
 });
