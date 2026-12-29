@@ -6,6 +6,7 @@ import { ACTUAL, BAND, blendConfidence } from '../lib/forecastConfidence';
 import { detectPaychecks, projectPaychecks, paycheckDetail } from '../lib/upcomingCash';
 import { priceFromSchedule } from '../lib/expectedDeposits';
 import { expectedIncomeSchedule } from '../lib/overIncomeAlert';
+import { paydayWarnings, describePayday } from '../lib/paydayCheck';
 import { useCommissions } from '../hooks/useCommissions';
 import { monthLabel } from '../lib/commissions';
 import { payerKey } from '../lib/income';
@@ -910,7 +911,7 @@ export function CardsPage() {
         const date = posted && new Date(posted.getFullYear(), posted.getMonth(), posted.getDate());
         if (!date || date.getTime() > now.getTime()) continue;
         const cell = cellIndex.get(cellKey(date));
-        if (cell) cell.paychecks.push({ payer, amount, actual: true, breakdown: () => paycheckPaidBreakdown({ payer, date, txns: [t] }) });
+        if (cell) cell.paychecks.push({ payer, amount, actual: true, txn: t, breakdown: () => paycheckPaidBreakdown({ payer, date, txns: [t] }) });
       }
       // Projected from the start of this month, so a payday that's gone by
       // without its deposit showing up still shows — as overdue, not as nothing.
@@ -936,6 +937,16 @@ export function CardsPage() {
     return months;
   }, [schedule, paychecks, pay, commissions, transactions, rent, paymentHistory, displayName]);
   const calendarMonths = useMemo(() => buildCalendar(calendarOffset, showRent), [buildCalendar, calendarOffset, showRent]);
+  // Paychecks that didn't arrive on their payday: the months on screen, and
+  // always this month and last.
+  const paydayAlerts = useMemo(() => {
+    if (!pay) return [];
+    const now = new Date();
+    const shown = calendarMonths[0].cells.find(c => c.inMonth).date;
+    const recent = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    return paydayWarnings({ paychecks: pay.paychecks, base: pay.base, since: shown < recent ? shown : recent, today: now });
+  }, [pay, calendarMonths]);
+  const alertByTxn = useMemo(() => new Map(paydayAlerts.filter(w => w.t).map(w => [w.t, w])), [paydayAlerts]);
   // This month and next, rent always in: money in against card bills and rent.
   const summaryMonths = useMemo(() => buildCalendar(0, true), [buildCalendar]);
   const [summarySpan, setSummarySpan] = useState(2);
@@ -1438,6 +1449,15 @@ export function CardsPage() {
           </div>
         </div>
 
+        {paydayAlerts.length > 0 && (
+          <div className={styles.paydayAlert} role="status" data-testid="payday-alert">
+            <span className="material-symbols-outlined" aria-hidden="true">warning</span>
+            <ul>
+              {paydayAlerts.map((w, i) => <li key={i}>{describePayday(w, fmt)}</li>)}
+            </ul>
+          </div>
+        )}
+
         {scheduleView === 'timeline' ? (
           <div className={styles.timeline}>
             {timeline.weekMarks.map((w, i) => (
@@ -1556,8 +1576,8 @@ export function CardsPage() {
                             key={`pay${pi}`}
                             data-testid="calendar-paycheck"
                             {...chipProps(p)}
-                            className={`${styles.calendarChip} ${styles.calendarChipPaycheck} ${p.actual ? '' : styles.calendarChipProjected}`}
-                            title={`${p.payer} paycheck — ${fmt(p.amount)} ${p.actual ? 'deposited' : 'expected'} on ${fmtDate(c.date)}${p.detail ? `\n${p.detail}` : ''}\nClick for the line items`}
+                            className={`${styles.calendarChip} ${styles.calendarChipPaycheck} ${p.actual ? '' : styles.calendarChipProjected} ${alertByTxn.has(p.txn) ? styles.calendarChipFlagged : ''}`}
+                            title={`${alertByTxn.has(p.txn) ? `Warning: ${describePayday(alertByTxn.get(p.txn), fmt)}\n` : ''}${p.payer} paycheck — ${fmt(p.amount)} ${p.actual ? 'deposited' : 'expected'} on ${fmtDate(c.date)}${p.detail ? `\n${p.detail}` : ''}\nClick for the line items`}
                           >
                             +{fmt(p.amount)}
                           </div>
