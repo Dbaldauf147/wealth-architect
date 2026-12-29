@@ -79,7 +79,7 @@ export function OvershotPage() {
   const { transactions, balanceHistory, balances, incomeCategories, hiddenCards, statementCloseDays, accountNicknames, accountGroups, loading, spendMonthPrefs } = useData();
   const { payouts: commissionPayouts, commissions } = useCommissions();
   const [range, setRange] = useState(12);
-  const [surplusMode, setSurplusMode] = useState('cash'); // 'cash' | 'flow'
+  const [surplusMode, setSurplusMode] = useState('flow'); // 'cash' | 'flow'
   // The monthly chart with rent taken out of both sides: a view preference,
   // kept in this browser only.
   // The month clicked on the chart, opened as actual beside projected.
@@ -273,7 +273,7 @@ export function OvershotPage() {
         {outlook && <MonthDetail outlook={outlook} rentSubtracted={noRent} onClose={() => setPicked(null)} />}
       </section>
 
-      <SurplusSplit months={split} transactions={transactions} />
+      <SurplusSplit months={split} transactions={transactions} title="Invested each month" investedOnly />
 
       <section className={styles.card} data-testid="overshot-surplus">
         <div className={styles.cardHead}>

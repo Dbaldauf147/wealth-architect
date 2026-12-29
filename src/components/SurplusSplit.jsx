@@ -15,7 +15,9 @@ import styles from './SurplusSplit.module.css';
 
    Colours are categorical slots 7 (violet) and 3 (aqua) from the dataviz
    reference palette, validated as a pair; aqua sits under 3:1 on white, so
-   the numbers are always one click away in the table view. */
+   the numbers are always one click away in the table view.
+
+   `investedOnly` (Overshot) drops the rest and charts just the invested part. */
 
 const INVESTED = '#4a3aa7';
 const KEPT = '#1baf7a';
@@ -50,14 +52,16 @@ function useWidth(initial) {
 /**
  * @param months        [{ key, surplus, invested, kept, cashChange (number | null), partial? }], oldest first
  * @param transactions  the ledger, for the Excel export (summary + every transaction behind it)
+ * @param investedOnly  show only what was invested: no surplus, kept or cash figures
  */
-export function SurplusSplit({ months, transactions, title = 'Where the surplus went' }) {
+export function SurplusSplit({ months, transactions, title = 'Where the surplus went', investedOnly = false }) {
   const [wrapRef, width] = useWidth(640);
   const [hover, setHover] = useState(null);
   if (!months?.length) return null;
 
   const sum = k => months.reduce((s, m) => s + (m[k] || 0), 0);
-  const withCash = months.filter(m => m.cashChange != null);
+  const withCash = investedOnly ? [] : months.filter(m => m.cashChange != null);
+  const complete = months.filter(m => !m.partial);
   const totals = { surplus: sum('surplus'), invested: sum('invested'), kept: sum('kept'), cash: withCash.reduce((s, m) => s + m.cashChange, 0) };
 
   // Stack: invested from the baseline, kept on top of it (same sign) or on
@@ -66,7 +70,7 @@ export function SurplusSplit({ months, transactions, title = 'Where the surplus 
     const segs = [];
     let up = 0;
     let down = 0;
-    for (const [id, v] of [['invested', m.invested || 0], ['kept', m.kept || 0]]) {
+    for (const [id, v] of [['invested', m.invested || 0], ['kept', investedOnly ? 0 : m.kept || 0]]) {
       if (v > 0) { segs.push({ id, from: up, to: up + v }); up += v; }
       else if (v < 0) { segs.push({ id, from: down + v, to: down }); down += v; }
     }
@@ -91,19 +95,22 @@ export function SurplusSplit({ months, transactions, title = 'Where the surplus 
   const labelEvery = Math.max(1, Math.ceil(bars.length / Math.max(2, Math.floor(innerW / 48))));
 
   // Months the cash went down because the money went into investments.
-  const investedNotKept = [...months].reverse().filter(m => !m.partial && m.invested > 0 && m.kept < 0).slice(0, 3);
+  const investedNotKept = investedOnly ? [] : [...months].reverse().filter(m => !m.partial && m.invested > 0 && m.kept < 0).slice(0, 3);
   function exportXlsx() {
     const sheets = buildSurplusSheets({ transactions, months });
     downloadXlsx(sheets, `where-the-surplus-went_${months[0].key}_to_${months[months.length - 1].key}.xlsx`);
   }
 
-  const tip = m => [
+  const tip = m => (investedOnly ? [
+    `${short(m.key)}${m.partial ? ' (so far)' : ''}`,
+    m.invested < -0.5 ? `Taken out ${money(m.invested)}` : `Invested ${money(m.invested)}`,
+  ] : [
     `${short(m.key)}${m.partial ? ' (so far)' : ''}`,
     `Surplus ${signed(m.surplus)}`,
     `Invested ${signed(m.invested)}`,
     `Kept as cash ${signed(m.kept)}`,
     m.cashChange != null ? `Cash actually changed ${signed(m.cashChange)}` : null,
-  ].filter(Boolean);
+  ].filter(Boolean));
 
   return (
     <section className={styles.card} data-testid="surplus-split">
@@ -111,13 +118,14 @@ export function SurplusSplit({ months, transactions, title = 'Where the surplus 
         <div>
           <h2 className={styles.title}>{title}</h2>
           <div className={styles.hint}>
-            Each month’s surplus (income − spending) is either invested or kept as cash. Below the line is cash you
-            drew down — often to invest, not to spend.
+            {investedOnly
+              ? 'Money moved from your cash accounts into investments and retirement, less anything taken back out. Below the line, you took out more than you put in.'
+              : 'Each month’s surplus (income − spending) is either invested or kept as cash. Below the line is cash you drew down — often to invest, not to spend.'}
           </div>
         </div>
         <div className={styles.legend}>
-          <span><i style={{ background: INVESTED }} />Invested</span>
-          <span><i style={{ background: KEPT }} />Kept as cash</span>
+          {!investedOnly && <span><i style={{ background: INVESTED }} />Invested</span>}
+          {!investedOnly && <span><i style={{ background: KEPT }} />Kept as cash</span>}
           {withCash.length > 0 && <span><i className={styles.markerKey} />Cash actually changed</span>}
           {transactions?.length > 0 && (
             <button type="button" className={styles.exportBtn} onClick={exportXlsx}
@@ -130,15 +138,20 @@ export function SurplusSplit({ months, transactions, title = 'Where the surplus 
       </div>
 
       <div className={styles.tiles}>
-        <Tile label="Surplus" value={signed(totals.surplus)} />
-        <Tile label="Invested" value={signed(totals.invested)} swatch={INVESTED} />
-        <Tile label="Kept as cash" value={signed(totals.kept)} swatch={KEPT} />
+        {!investedOnly && <Tile label="Surplus" value={signed(totals.surplus)} />}
+        <Tile label={investedOnly ? 'Net invested' : 'Invested'} value={signed(totals.invested)} swatch={INVESTED} />
+        {investedOnly && complete.length > 0 && (
+          <Tile label="Average per full month" value={signed(complete.reduce((s, m) => s + (m.invested || 0), 0) / complete.length)} />
+        )}
+        {!investedOnly && <Tile label="Kept as cash" value={signed(totals.kept)} swatch={KEPT} />}
         {withCash.length > 0 && <Tile label={`Cash actually changed${withCash.length < months.length ? ` (${withCash.length} mo)` : ''}`} value={signed(totals.cash)} />}
       </div>
 
       <div ref={wrapRef} className={styles.chartWrap}>
         <svg width="100%" height={H} viewBox={`0 0 ${width} ${H}`} role="img"
-          aria-label={`${title}: surplus ${signed(totals.surplus)}, invested ${signed(totals.invested)}, kept as cash ${signed(totals.kept)}`}>
+          aria-label={investedOnly
+            ? `${title}: net invested ${signed(totals.invested)}`
+            : `${title}: surplus ${signed(totals.surplus)}, invested ${signed(totals.invested)}, kept as cash ${signed(totals.kept)}`}>
           {ticks.map(v => (
             <g key={v}>
               <line x1={pad.left} x2={width - pad.right} y1={y(v)} y2={y(v)} className={v === 0 ? styles.zero : styles.grid} />
@@ -153,7 +166,7 @@ export function SurplusSplit({ months, transactions, title = 'Where the surplus 
                 const h = Math.max(0, y(s.from) - y0 - (b.segs.length > 1 ? 1 : 0));
                 return <rect key={s.id} x={cx(i) - barW / 2} y={y0} width={barW} height={h} rx={3} fill={s.id === 'invested' ? INVESTED : KEPT} opacity={b.partial ? 0.55 : 1} />;
               })}
-              {b.cashChange != null && (
+              {!investedOnly && b.cashChange != null && (
                 <line x1={cx(i) - barW / 2 - 4} x2={cx(i) + barW / 2 + 4} y1={y(b.cashChange)} y2={y(b.cashChange)} className={styles.marker} />
               )}
               {i % labelEvery === 0 && (
@@ -191,14 +204,14 @@ export function SurplusSplit({ months, transactions, title = 'Where the surplus 
         <summary>Show as a table</summary>
         <div className={styles.tableWrap}>
           <table className={styles.table}>
-            <thead><tr><th>Month</th><th>Surplus</th><th>Invested</th><th>Kept as cash</th>{withCash.length > 0 && <th>Cash actually changed</th>}</tr></thead>
+            <thead><tr><th>Month</th>{!investedOnly && <th>Surplus</th>}<th>Invested</th>{!investedOnly && <th>Kept as cash</th>}{withCash.length > 0 && <th>Cash actually changed</th>}</tr></thead>
             <tbody>
               {[...months].reverse().map(m => (
                 <tr key={m.key}>
                   <td>{short(m.key)}{m.partial ? ' (so far)' : ''}</td>
-                  <td>{signed(m.surplus)}</td>
+                  {!investedOnly && <td>{signed(m.surplus)}</td>}
                   <td>{signed(m.invested)}</td>
-                  <td>{signed(m.kept)}</td>
+                  {!investedOnly && <td>{signed(m.kept)}</td>}
                   {withCash.length > 0 && <td>{m.cashChange == null ? '—' : signed(m.cashChange)}</td>}
                 </tr>
               ))}
