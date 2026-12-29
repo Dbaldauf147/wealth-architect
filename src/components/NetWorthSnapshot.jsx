@@ -4,10 +4,10 @@ import {
   ACCOUNT_CATEGORIES,
   LIQUID_CATEGORIES,
   CATEGORY_LIQUID,
+  CATEGORY_LIABILITIES,
   CATEGORY_EXCLUDED,
   TAXED_LIQUID_CATEGORY,
   DEFAULT_SALE_TAX_RATE,
-  buildMonthlyBalances,
   summarizeMonth,
   guessCategory,
   guessLiquidCategory,
@@ -15,6 +15,7 @@ import {
   monthLabelShort,
   pctChange,
 } from '../lib/netWorthSnapshot';
+import { buildMonthlyBalances } from '../lib/netWorthSeries';
 import styles from './NetWorthSnapshot.module.css';
 
 function fmt(n) {
@@ -125,48 +126,26 @@ export function NetWorthSnapshot() {
     : DEFAULT_SALE_TAX_RATE;
   const earmarks = Array.isArray(netWorthPrefs?.earmarks) ? netWorthPrefs.earmarks : NO_EARMARKS;
 
-  // Everything we know about each account name: which side of the balance
-  // sheet it sits on, and whether the user typed it in by hand. History-only
-  // accounts (closed since, or renamed) aren't in `balances`, so they fall
-  // through to the asset default.
-  const accountMeta = useMemo(() => {
-    const meta = new Map();
-    for (const a of balances?.assets || []) {
-      if (a?.name) meta.set(a.name, { name: a.name, side: 'asset', custom: !!a.custom, balance: a.balance || 0 });
-    }
-    for (const l of balances?.liabilities || []) {
-      if (l?.name) meta.set(l.name, { name: l.name, side: 'liability', custom: !!l.custom, balance: l.balance || 0 });
-    }
-    return meta;
-  }, [balances]);
+  // Every account's month-end balance, keyed by account id, with what the
+  // balance sheet knows about each one.
+  const { accounts, months } = useMemo(
+    () => buildMonthlyBalances({ balances, balanceHistory }),
+    [balances, balanceHistory],
+  );
 
   // Resolve an account's two labels: the user's explicit choice when there is
   // one, otherwise the guess from its asset class and name. Uncached on
   // purpose — the guess is two regex tests on a short string, and a cache that
   // fills during render is a mutation the render is not allowed to make.
-  const classify = useMemo(() => (name) => {
-    const meta = accountMeta.get(name) || { name, side: 'asset', custom: false };
-    const assetClass = (assetClasses || {})[name];
-    const category = overrides[name] || guessCategory(meta, assetClass);
+  const classify = useMemo(() => (id) => {
+    const meta = accounts.get(id);
+    const assetClass = (assetClasses || {})[meta.name];
+    const category = overrides[meta.name] || guessCategory(meta, assetClass);
     const liquidCategory = category === CATEGORY_LIQUID
-      ? (liquidOverrides[name] || guessLiquidCategory(meta, assetClass, category))
+      ? (liquidOverrides[meta.name] || guessLiquidCategory(meta, assetClass, category))
       : null;
     return { category, liquidCategory };
-  }, [accountMeta, assetClasses, overrides, liquidOverrides]);
-
-  // Balance History collapsed to one forward-filled balance per account per
-  // month, with the hand-entered customs folded into every month — they have
-  // no history of their own, so their current value is the only value we have.
-  const months = useMemo(() => {
-    const base = buildMonthlyBalances(balanceHistory);
-    const customs = [...accountMeta.values()].filter(m => m.custom);
-    if (!customs.length) return base;
-    return base.map(m => {
-      const merged = new Map(m.balances);
-      for (const c of customs) merged.set(c.name, c.balance);
-      return { ...m, balances: merged };
-    });
-  }, [balanceHistory, accountMeta]);
+  }, [accounts, assetClasses, overrides, liquidOverrides]);
 
   // The rolling window and its roll-ups, derived in one pass. Ends at the
   // chosen month — or, by default, at the most recent month with data, so the
@@ -203,18 +182,20 @@ export function NetWorthSnapshot() {
   // biggest mover across the window, so the reason the total moved is on top.
   const accountRows = useMemo(() => {
     if (!windowMonths.length) return [];
-    const names = new Set();
-    for (const m of windowMonths) for (const name of m.balances.keys()) names.add(name);
+    const ids = new Set();
+    for (const m of windowMonths) for (const id of m.balances.keys()) ids.add(id);
 
     const rows = [];
-    for (const name of names) {
-      const values = windowMonths.map(m => (m.balances.has(name) ? m.balances.get(name) : null));
-      const before = precedingMonth?.balances.has(name) ? precedingMonth.balances.get(name) : null;
+    for (const id of ids) {
+      const { name } = accounts.get(id);
+      const values = windowMonths.map(m => (m.balances.has(id) ? m.balances.get(id) : null));
+      const before = precedingMonth?.balances.has(id) ? precedingMonth.balances.get(id) : null;
       const first = values[0];
       const last = values[values.length - 1];
       const change = first == null || last == null ? null : last - first;
-      const { category, liquidCategory } = classify(name);
+      const { category, liquidCategory } = classify(id);
       rows.push({
+        id,
         name,
         display: nicknames[name] || name,
         values,
@@ -227,15 +208,14 @@ export function NetWorthSnapshot() {
         liquidCategory,
         // Whether the newest month in the window is a fresh number or the last
         // one this account posted, carried forward.
-        reported: !!latestMonth
-          && (latestMonth.reported.has(name) || !!accountMeta.get(name)?.custom),
+        reported: !!latestMonth?.reported.has(id),
       });
     }
     rows.sort((a, b) =>
       Math.abs(b.change ?? 0) - Math.abs(a.change ?? 0)
       || Math.abs(b.last ?? 0) - Math.abs(a.last ?? 0));
     return rows;
-  }, [windowMonths, precedingMonth, latestMonth, classify, nicknames, accountMeta]);
+  }, [windowMonths, precedingMonth, latestMonth, classify, nicknames, accounts]);
 
   const visibleRows = showAllAccounts
     ? accountRows
@@ -244,10 +224,12 @@ export function NetWorthSnapshot() {
 
   // Column totals for the account table's footer, in the same shape as a row
   // so the two render through the same code.
+  // Debts come off the total rather than adding to it.
   const columnTotals = (() => {
+    const signed = (r, v) => (r.category === CATEGORY_LIABILITIES ? -Math.abs(v ?? 0) : v ?? 0);
     const values = windowMonths.map((_, i) =>
-      visibleRows.reduce((s, r) => s + (r.values[i] ?? 0), 0));
-    const before = visibleRows.reduce((s, r) => s + (r.before ?? 0), 0);
+      visibleRows.reduce((s, r) => s + signed(r, r.values[i]), 0));
+    const before = visibleRows.reduce((s, r) => s + signed(r, r.before), 0);
     const first = values[0] ?? null;
     const last = values[values.length - 1] ?? null;
     return { values, before, change: first == null || last == null ? null : last - first };
@@ -291,14 +273,14 @@ export function NetWorthSnapshot() {
   // A month column's contents: the balance itself, or the step from the
   // previous column. `prior` is the value in the column to the left — or, for
   // the leftmost, the month just before the window.
-  function cellFor(values, i, before) {
+  function cellFor(values, i, before, invert = false) {
     const value = values[i];
     if (mode === 'balance') {
       return { text: value == null ? '—' : fmt(value), cls: '' };
     }
     const prior = i > 0 ? values[i - 1] : before;
     if (value == null || prior == null) return { text: '—', cls: styles.dim };
-    return { text: fmtSigned(value - prior), cls: changeClass(value - prior) };
+    return { text: fmtSigned(value - prior), cls: changeClass(value - prior, invert) };
   }
 
   function renderEarmarkForm() {
@@ -438,7 +420,7 @@ export function NetWorthSnapshot() {
                   <tr key={row.key} className={cls}>
                     <td className={styles.rowLabel}>{row.label}</td>
                     {values.map((v, i) => {
-                      const cell = cellFor(values, i, before);
+                      const cell = cellFor(values, i, before, row.invert);
                       const isLast = i === values.length - 1;
                       return (
                         <td key={i} className={`${styles.num} ${cell.cls} ${isLast ? styles.latestCol : ''}`}>
@@ -569,8 +551,10 @@ export function NetWorthSnapshot() {
               </tr>
             </thead>
             <tbody>
-              {visibleRows.map(r => (
-                <tr key={r.name} className={r.category === CATEGORY_EXCLUDED ? styles.excludedRow : ''}>
+              {visibleRows.map(r => {
+                const isDebt = r.category === CATEGORY_LIABILITIES;
+                return (
+                <tr key={r.id} className={r.category === CATEGORY_EXCLUDED ? styles.excludedRow : ''}>
                   <td>
                     <span className={styles.accountName}>{r.display}</span>
                     {!r.reported && (
@@ -607,7 +591,7 @@ export function NetWorthSnapshot() {
                     )}
                   </td>
                   {r.values.map((v, i) => {
-                    const cell = cellFor(r.values, i, r.before);
+                    const cell = cellFor(r.values, i, r.before, isDebt);
                     const isLast = i === r.values.length - 1;
                     return (
                       <td key={i} className={`${styles.num} ${cell.cls} ${isLast ? styles.latestCol : ''}`}>
@@ -615,14 +599,15 @@ export function NetWorthSnapshot() {
                       </td>
                     );
                   })}
-                  <td className={`${styles.num} ${styles.changeCol} ${changeClass(r.change)}`}>{fmtSigned(r.change)}</td>
-                  <td className={`${styles.num} ${styles.changeCol} ${changeClass(r.change)}`}>{fmtPct(r.pct)}</td>
+                  <td className={`${styles.num} ${styles.changeCol} ${changeClass(r.change, isDebt)}`}>{fmtSigned(r.change)}</td>
+                  <td className={`${styles.num} ${styles.changeCol} ${changeClass(r.change, isDebt)}`}>{fmtPct(r.pct)}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
             <tfoot>
               <tr>
-                <td>Total shown</td>
+                <td>Total shown, less liabilities</td>
                 <td colSpan={2} />
                 {columnTotals.values.map((v, i) => {
                   const cell = cellFor(columnTotals.values, i, columnTotals.before);
@@ -644,7 +629,7 @@ export function NetWorthSnapshot() {
         <div className={styles.footnote}>
           Categories start as a guess from each account&apos;s asset class and name — change one and it sticks,
           and syncs to your other devices. A month with no new snapshot carries the last balance the account
-          posted; a dash means it wasn&apos;t there yet.
+          posted; a dash means it wasn&apos;t there yet. Items with no history hold today&apos;s value in every month.
         </div>
       </div>
     </div>
