@@ -7,24 +7,9 @@ import {
   applySubcategoryRulesToTransactions,
   applyOverrides,
 } from '../src/lib/categorize.js';
+import { cardsFromBalances, canonicalizeTransactionAccounts } from '../src/lib/cardAccounts.js';
 
-// ── Card-name parsing / sheet reads: mirror api/payment-reminder.js so both
-// crons attribute transactions to the same canonical card names. Kept inline
-// (not imported from CardsPage) so this stays free of client-only deps. ──
-
-function parseAccountName(s) {
-  const lower = (s || '').toLowerCase();
-  const digitMatch = lower.match(/\d{4,}(?!.*\d)/);
-  const digits = digitMatch ? digitMatch[0].slice(-4) : '';
-  const core = lower
-    .replace(/[(){}\[\],./\\_*×-]+/g, ' ')
-    .replace(/\d+/g, ' ')
-    .replace(/\bx+\b/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const full = digits ? `${core}#${digits}` : core;
-  return { full, core, digits };
-}
+// ── Sheet reads: mirror api/payment-reminder.js. ──
 
 function getFirestoreDb() {
   if (!getApps().length) {
@@ -75,6 +60,7 @@ async function fetchTransactionsFromSheet() {
       category: obj['Category'] || '',
       amount: parseFloat((obj['Amount'] || '0').replace(/[$,]/g, '')) || 0,
       account: obj['Account'] || '',
+      accountNum: obj['Account #'] || '',
       institution: obj['Institution'] || '',
       transactionId: obj['Transaction ID'] || '',
       fullDescription: obj['Full Description'] || '',
@@ -108,42 +94,6 @@ async function fetchBalancesFromSheet() {
     }
   }
   return { netWorth, totalAssets, totalLiabilities, assets, liabilities };
-}
-
-function deriveCardsFromLiabilities(balances) {
-  if (!balances || !Array.isArray(balances.liabilities)) return [];
-  const seen = new Set();
-  const out = [];
-  for (const l of balances.liabilities) {
-    const key = parseAccountName(l.name).full;
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    out.push({ name: l.name });
-  }
-  return out;
-}
-
-function canonicalizeTransactionAccounts(transactions, cards) {
-  const byFull = new Map();
-  const byDigits = new Map();
-  const ambiguousDigits = new Set();
-  for (const c of cards) {
-    const { full, digits } = parseAccountName(c.name);
-    if (full) byFull.set(full, c.name);
-    if (digits) {
-      if (byDigits.has(digits) && byDigits.get(digits) !== c.name) ambiguousDigits.add(digits);
-      else byDigits.set(digits, c.name);
-    }
-  }
-  const out = [];
-  for (const t of transactions || []) {
-    const { full, digits } = parseAccountName(t.account);
-    let canonical = byFull.get(full);
-    if (!canonical && digits && !ambiguousDigits.has(digits)) canonical = byDigits.get(digits);
-    if (canonical) out.push(t.account === canonical ? t : { ...t, account: canonical });
-    else out.push(t);
-  }
-  return out;
 }
 
 // ── Google Calendar auth + REST ──
@@ -244,7 +194,11 @@ export default async function handler(req, res) {
       return res.status(200).json({ skipped: true, reason: 'Disabled in Settings' });
     }
 
-    const cards = deriveCardsFromLiabilities(balances);
+    const cards = cardsFromBalances(balances, {
+      transactions,
+      hiddenCards: config?.hiddenCards,
+      nicknames: config?.accountNicknames,
+    });
     transactions = canonicalizeTransactionAccounts(transactions, cards);
 
     const last4 = process.env.PAYMENT_REMINDER_ACCOUNT_LAST4
