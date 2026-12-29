@@ -16,6 +16,7 @@ import { computeOvershot, monthsSpanned, monthKeyFor, expectedIncomeMonths } fro
 import { computeIncome, commissionTakeHome, monthKeysEnding } from './income.js';
 import { baseSalary, paySchedule } from './commissionSchedule.js';
 import { payouts, expectedPayouts } from './commissions.js';
+import { regularDeposits } from './expectedDeposits.js';
 
 const round2 = n => Math.round(n * 100) / 100;
 
@@ -43,20 +44,21 @@ export function projectedMonth({ month, expected }) {
   };
 }
 
-/** The Commissions tab's pay schedule, built as that tab and Overshot build it. */
-export function expectedIncomeSchedule({ transactions, incomeCategories, commissions, today = new Date() }) {
+/** The Commissions tab's pay schedule, built as that tab builds it, with the
+ *  other regular deposits still to come beside it. null without a base salary. */
+export function expectedIncomeSchedule({ transactions, incomeCategories, commissions, today = new Date(), months = 12 }) {
   const { paychecks } = computeIncome({ transactions, incomeCategories, monthKeys: monthKeysEnding(monthKeyFor(today), 13), today });
   const base = baseSalary(paychecks, today);
   if (!base) return null;
   const takeHome = commissionTakeHome(paychecks, payouts(commissions || []), today);
-  const schedule = paySchedule({ base, paychecks, expected: expectedPayouts(commissions || [], today), takeHome, today });
-  return { base, takeHome, schedule };
+  const schedule = paySchedule({ base, paychecks, expected: expectedPayouts(commissions || [], today), takeHome, today, months });
+  return { base, takeHome, schedule, paychecks, deposits: regularDeposits({ transactions, incomeCategories, today, months }) };
 }
 
 /**
  * Everything the alert needs, from the ledger and the commissions table.
  * @returns null when there's no ledger or no pay schedule to project from,
- *   else projectedMonth() plus { paychecksDue: [{ date, total, kind }] }
+ *   else projectedMonth() plus { paychecksDue: [{ date, total, kind: 'mid'|'end'|'other', payer? }] }
  */
 export function currentMonthProjection({ transactions, incomeCategories, commissions, today = new Date() }) {
   if (!transactions?.length) return null;
@@ -66,11 +68,13 @@ export function currentMonthProjection({ transactions, incomeCategories, commiss
   if (!month) return null;
   const sched = expectedIncomeSchedule({ transactions, incomeCategories, commissions, today });
   if (!sched) return null;
-  const p = projectedMonth({ month, expected: expectedIncomeMonths({ schedule: sched.schedule, months: 1 }) });
+  const p = projectedMonth({ month, expected: expectedIncomeMonths({ schedule: sched.schedule, deposits: sched.deposits, months: 1 }) });
   if (!p) return null;
   const paychecksDue = sched.schedule
     .filter(s => s.status === 'expected' && monthKeyFor(s.date) === month.key)
-    .map(s => ({ date: s.date, total: s.total, kind: s.kind }));
+    .map(s => ({ date: s.date, total: s.total, kind: s.kind }))
+    .concat(sched.deposits.filter(d => d.key === month.key).map(d => ({ date: d.date, total: d.amount, kind: 'other', payer: d.payer })))
+    .sort((a, b) => a.date - b.date);
   return { ...p, paychecksDue };
 }
 
@@ -101,12 +105,12 @@ export function renderOverIncomeEmail(p, { siteUrl = '', today = new Date() } = 
         <table style="border-collapse:collapse;font-size:13px;margin-top:12px">
           ${row('Spent so far', money(p.spending), true)}
           ${row('Income in so far', money(p.income))}
-          ${row('Paychecks still due', money(p.stillDue))}
+          ${row('Income still due', money(p.stillDue))}
           ${row('Expected income', money(p.projected), true)}
         </table>
         ${due ? `<div style="font-size:12px;color:#64748b;margin-top:8px">Still due: ${esc(due)}</div>` : ''}
       </div>
-      <div style="font-size:12px;color:#94a3b8;margin-top:12px">Income and spending counted as on Cash Flow; expected paychecks from the Commissions tab's pay schedule. Sent once a month.${siteUrl ? ` See <a href="${esc(siteUrl)}/#overshot" style="color:#0058be">Overshot</a>.` : ''}</div>
+      <div style="font-size:12px;color:#94a3b8;margin-top:12px">Income and spending counted as on Cash Flow; expected income from the Commissions tab's pay schedule and your other regular deposits. Sent once a month.${siteUrl ? ` See <a href="${esc(siteUrl)}/#overshot" style="color:#0058be">Overshot</a>.` : ''}</div>
     </div></body></html>`;
   return { subject, html };
 }

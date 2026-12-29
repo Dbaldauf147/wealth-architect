@@ -490,7 +490,7 @@ const MONTH_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'Jul
  * @returns null without a ledger, else
  *   { key, label, commissionsKnown, income, spending, net, over, gap,
  *     parts: { base, commission, other, otherBy: [{ category, amount }] },
- *     expected: null (no pay schedule) | { projected, stillDue, base, commission, over, gap, left } }
+ *     expected: null (no pay schedule) | { projected, stillDue, base, commission, other, over, gap, left } }
  */
 export function monthSoFar({ transactions, incomeCategories = [], commissions = null, today = new Date() }) {
   if (!transactions?.length) return null;
@@ -501,7 +501,7 @@ export function monthSoFar({ transactions, incomeCategories = [], commissions = 
   const { paychecks } = computeIncome({ transactions, incomeCategories, monthKeys: monthKeysEnding(monthKeyFor(today), 13), today });
   const parts = incomeBuckets({ months: [month], paychecks })[month.key];
   const sched = expectedIncomeSchedule({ transactions, incomeCategories, commissions: commissions || [], today });
-  const rows = sched ? expectedIncomeMonths({ schedule: sched.schedule, months: 6 }) : [];
+  const rows = sched ? expectedIncomeMonths({ schedule: sched.schedule, deposits: sched.deposits, months: 6 }) : [];
   const proj = rows.length ? projectedMonth({ month, expected: rows }) : null;
   const due = rows.find(e => e.key === month.key) || null;
   const [y, m] = month.key.split('-').map(Number);
@@ -520,6 +520,7 @@ export function monthSoFar({ transactions, incomeCategories = [], commissions = 
       stillDue: proj.stillDue,
       base: due?.base || 0,
       commission: due?.commission || 0,
+      other: due?.other || 0,
       over: proj.over,
       gap: proj.gap,
       left: Math.round((proj.projected - month.spending) * 100) / 100,

@@ -255,7 +255,7 @@ const SOFAR = { w: 720, h: 236, show: 904, pad: { top: 44, right: 112, bottom: 3
 
 // The month in progress as two horizontal bars on one dollar axis. Income is
 // stacked: what has arrived (base salary, commission, other income) solid, the
-// paychecks still due dashed, so the bar ends at the month's expected income.
+// income still due dashed, so the bar ends at the month's expected income.
 // Spending sits under it, with the distance to expected income marked.
 function renderMonthSoFarSvg(ms) {
   const { w, h, pad } = SOFAR;
@@ -304,7 +304,7 @@ function renderMonthSoFarSvg(ms) {
     { v: p.base, color: MONTH_COLOURS.base },
     { v: p.commission, color: MONTH_COLOURS.commission },
     { v: p.other, color: MONTH_COLOURS.other },
-    ...(e ? [{ v: e.base, color: MONTH_COLOURS.base, due: true }, { v: e.commission, color: MONTH_COLOURS.due, due: true }] : []),
+    ...(e ? [{ v: e.base, color: MONTH_COLOURS.base, due: true }, { v: e.commission, color: MONTH_COLOURS.due, due: true }, { v: e.other || 0, color: MONTH_COLOURS.other, due: true }] : []),
   ]);
   const spending = stack(top2, [{ v: ms.spending, color: MONTH_COLOURS.spending }]);
 
@@ -603,6 +603,7 @@ export function renderWeeklyEmailHtml(summary, opts = {}) {
       p.other > 0 ? item(dot(MONTH_COLOURS.other), 'Other income', p.other, otherList ? ` <span style="color:#94a3b8;">(${otherList})</span>` : '') : '',
       e && e.base > 0 ? item(dashed(MONTH_COLOURS.base), 'Base salary still due', e.base) : '',
       e && e.commission > 0 ? item(dashed(MONTH_COLOURS.due), 'Commission still due', e.commission) : '',
+      e && e.other > 0 ? item(dashed(MONTH_COLOURS.other), 'Other income still due', e.other) : '',
       item(dot(MONTH_COLOURS.spending), 'Spending', ms.spending),
     ].join('');
     const over = e ? e.over : ms.over;

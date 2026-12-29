@@ -121,7 +121,7 @@ export function detectPaychecks({ transactions, incomeCategories, today = new Da
     if (!date || date < startOfDay(since) || date > today) continue;
     const k = payerKey(t.description);
     if (!groups.has(k)) groups.set(k, []);
-    groups.get(k).push({ date: startOfDay(date), amount, description: t.description, account: t.account, category: t.category });
+    groups.get(k).push({ date: startOfDay(date), amount, description: t.description, account: t.account, category: t.category, txn: t });
   }
 
   const out = [];
