@@ -28,9 +28,11 @@
    it lands it's expected at its usual amount (its median over the same three
    months), and next month includes it.
 
-   Spending follows the Spending → This month tab (`spendPrefs`): categories
-   switched off there are left out of both columns, and a category you've
-   given your own expected month total uses that in place of the projection.
+   Spending is all of it, as in the chart: categories switched off on the
+   Spending → This month tab still count here, since leaving out rent paid
+   while counting rent received would overstate the net. A category you've
+   given your own expected month total there (`expected`) uses that in place
+   of the projection.
 
    Pure: no React, no DOM. */
 
@@ -59,21 +61,19 @@ const total = (rows, f) => round2(rows.reduce((s, r) => s + (r[f] || 0), 0));
  * @param incomeCategories  the Income bucket (for telling payroll apart)
  * @param commissions       the Commissions table, or null/[] when it isn't known
  * @param key               the month, 'YYYY-MM' (default: today's)
- * @param spendPrefs        { hidden: [category], expected: { [category]: amount } } from the
- *                          Spending tab (hidden already resolved for the month), or null
+ * @param expected          { [category]: amount }, your own month totals from the Spending tab, or null
  * @param today             "now"
  * @returns null when the month is outside the ledger and isn't next month, else {
  *   key, status: 'past' | 'current' | 'next',
  *   income:   { actual, projected (null = no pay schedule for it), rows: [{ name, actual, projected, payroll }] },
- *   spending: { actual, projected (null = no earlier months to go by), rows: [{ name, actual, projected, own? }],
- *               hidden: [category] switched off on the Spending tab and left out, total (actual, hidden included) },
+ *   spending: { actual, projected (null = no earlier months to go by), rows: [{ name, actual, projected, own? }] },
  *   net:      { actual, projected (null when either side is) },
  *   basis:    the complete months "typical" spending was averaged over, oldest first,
  *   stillDue: paychecks still expected this month (current only),
  * }
  * Rows are largest first, by the larger of actual and projected.
  */
-export function monthOutlook({ transactions, incomeCategories, commissions, key, today = new Date(), spendPrefs = null }) {
+export function monthOutlook({ transactions, incomeCategories, commissions, key, today = new Date(), expected = null }) {
   if (!transactions?.length) return null;
   const nowKey = monthKeyFor(today);
   const month = key || nowKey;
@@ -147,10 +147,9 @@ export function monthOutlook({ transactions, incomeCategories, commissions, key,
   }
   // Your own expected total for the month in progress stands in for the
   // projection (never below what's already spent), as on the Spending tab.
-  const own = status === 'current' && projectedBy ? spendPrefs?.expected || {} : {};
-  const off = new Set(spendPrefs?.hidden || []);
+  const own = status === 'current' && projectedBy ? expected || {} : {};
   const names = new Set([...Object.keys(actualBy), ...Object.keys(projectedBy || {})]);
-  const allSpending = [...names].map(name => {
+  const spendingRows = [...names].map(name => {
     const actual = round2(actualBy[name] || 0);
     const mine = own[name] >= 0 ? Math.max(actual, own[name]) : null;
     return {
@@ -160,8 +159,6 @@ export function monthOutlook({ transactions, incomeCategories, commissions, key,
       ...(mine != null ? { own: true } : {}),
     };
   }).filter(r => r.actual > 0.005 || r.projected > 0.005);
-  const spendingRows = allSpending.filter(r => !off.has(r.name));
-  const hiddenSpending = allSpending.filter(r => off.has(r.name)).map(r => r.name).sort();
 
   const bySize = (a, b) => Math.max(b.actual, b.projected || 0) - Math.max(a.actual, a.projected || 0) || a.name.localeCompare(b.name);
   spendingRows.sort(bySize);
@@ -174,11 +171,9 @@ export function monthOutlook({ transactions, incomeCategories, commissions, key,
     rows: [...payroll, ...rest],
   };
   const spending = {
-    actual: hiddenSpending.length ? total(spendingRows, 'actual') : m ? m.spending : 0,
+    actual: m ? m.spending : 0,
     projected: projectedBy ? total(spendingRows, 'projected') : null,
     rows: spendingRows,
-    hidden: hiddenSpending,
-    total: m ? m.spending : 0,
   };
   return {
     key: month,

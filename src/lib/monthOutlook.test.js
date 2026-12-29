@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { monthOutlook, topRows } from './monthOutlook.js';
+import { computeOvershot } from './overshot.js';
 
 const tx = (date, amount, category, description = category) => ({ date, amount, category, description, account: 'Checking' });
 const PAY = 'Summit Energy Se Des:payroll, ID:CERx5369 Ppd';
@@ -126,23 +127,23 @@ describe('monthOutlook — agreeing with the other pages', () => {
     expect(monthOutlook({ ...args, transactions: t, key: '2026-12' }).income.projected).toBe(5328 + 2400);
   });
 
-  it('leaves out categories switched off on the Spending tab', () => {
-    const o = monthOutlook({ ...args, spendPrefs: { hidden: ['Travel', 'Groceries'], expected: {} } });
-    expect(o.spending.rows.map(r => r.name)).toEqual(['Rent']);
-    expect(o.spending.hidden).toEqual(['Groceries', 'Travel']);
-    expect(o.spending.actual).toBe(5500);
-    expect(o.spending.total).toBe(5800);
-    expect(o.spending.projected).toBe(5500);
-    expect(o.net.projected).toBe(7728 - 5500);
+  it('counts all spending, the same total the chart draws', () => {
+    for (const key of ['2026-10', '2026-11']) {
+      const o = monthOutlook({ ...args, key });
+      const chart = computeOvershot({ transactions: args.transactions, monthKeys: [key], today }).months[0];
+      expect(o.spending.actual).toBe(chart.spending);
+      expect(o.spending.rows.reduce((s, r) => s + r.actual, 0)).toBe(chart.spending);
+      expect(o.net.actual).toBe(chart.net);
+    }
   });
 
   it('uses your own expected total this month, never below what is spent', () => {
-    const o = monthOutlook({ ...args, spendPrefs: { hidden: [], expected: { Groceries: 450, Rent: 100, Travel: 0 } } });
+    const o = monthOutlook({ ...args, expected: { Groceries: 450, Rent: 100, Travel: 0 } });
     expect(row(o.spending, 'Groceries')).toMatchObject({ actual: 300, projected: 450, own: true });
     expect(row(o.spending, 'Rent')).toMatchObject({ projected: 5500, own: true });
     expect(row(o.spending, 'Travel')).toBeUndefined();
     expect(o.spending.projected).toBe(5500 + 450);
     // A finished month is still set against a typical month, not this month's number.
-    expect(row(monthOutlook({ ...args, key: '2026-10', spendPrefs: { hidden: [], expected: { Groceries: 450 } } }).spending, 'Groceries').projected).toBe(600);
+    expect(row(monthOutlook({ ...args, key: '2026-10', expected: { Groceries: 450 } }).spending, 'Groceries').projected).toBe(600);
   });
 });

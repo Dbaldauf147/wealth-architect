@@ -29,8 +29,8 @@ const CAT_COLORS = ['#2a78d6', '#eb6834', '#1baf7a', '#8b5cf6', '#e0a40b', '#e04
 // Categories switched off on the This month tab, in two layers
 // (lib/monthFilter): your default, which stands, and this month's filter,
 // which is dropped when the month turns over. Synced with your own expected
-// totals as `spendMonthPrefs`, so Overshot's month panel and the weekly email
-// leave out the same categories and use the same expected amounts.
+// totals as `spendMonthPrefs`. Overshot's month panel uses the expected
+// amounts but counts every category, switched off or not.
 // Your targets: one for the whole month and one per category. Standing numbers
 // (not tied to a month), kept in this browser.
 const TARGETS_KEY = 'wa-spend-month-targets';
