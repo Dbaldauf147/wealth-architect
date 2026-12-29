@@ -319,7 +319,7 @@ export function subtractRent({ months, buckets, expected, projection }) {
     const rent = isCurrent ? overflow[e.key] || 0 : isNext ? latestRent : 0;
     if (!rent) return e;
     const ne = { ...e };
-    const left = take(ne, ['base', 'commission'], rent);
+    const left = take(ne, ['base', 'commission', 'other'], rent);
     ne.expected = round2(Math.max(0, e.expected - (rent - left)));
     ne.rentOut = isNext ? round2(rent - left) : 0;
     return ne;
@@ -342,21 +342,22 @@ export function subtractRent({ months, buckets, expected, projection }) {
  * Set against a typical month's spending, so each month reads as a
  * surplus or a shortfall before it happens.
  *
- * Payroll only: other money in (refunds, interest, a side payment) isn't
- * on the schedule, so it isn't here.
+ * Other money in counts only when it comes regularly (`deposits`); refunds or
+ * a side payment aren't expected until they arrive.
  *
  * @param schedule         paySchedule() rows
+ * @param deposits         regularDeposits() (lib/expectedDeposits)
  * @param typicalSpending  a typical complete month's spending, or null
  * @param months           how many months to return, starting with the first in the schedule
- * @returns [{ key, received, expected, base, commission, commissionPreTax, total,
+ * @returns [{ key, received, expected, base, commission, other, commissionPreTax, total,
  *             projected, earnedMonth, paychecks, leftOver }]
  */
-export function expectedIncomeMonths({ schedule, typicalSpending = null, months = 6 }) {
+export function expectedIncomeMonths({ schedule, deposits = [], typicalSpending = null, months = 6 }) {
   const byKey = new Map();
   for (const p of schedule || []) {
     const key = monthKeyFor(p.date);
     if (!byKey.has(key)) {
-      byKey.set(key, { key, received: 0, expected: 0, base: 0, commission: 0, commissionPreTax: 0, projected: false, earnedMonth: null, paychecks: 0 });
+      byKey.set(key, { key, received: 0, expected: 0, base: 0, commission: 0, other: 0, commissionPreTax: 0, projected: false, earnedMonth: null, paychecks: 0 });
     }
     const m = byKey.get(key);
     m.paychecks += 1;
@@ -373,6 +374,12 @@ export function expectedIncomeMonths({ schedule, typicalSpending = null, months 
       m.projected = m.projected || !!p.projected;
     }
   }
+  for (const d of deposits) {
+    const m = byKey.get(d.key);
+    if (!m) continue;
+    m.expected += d.amount;
+    m.other += d.amount;
+  }
   return [...byKey.values()]
     .sort((a, b) => (a.key < b.key ? -1 : 1))
     .slice(0, months)
@@ -384,6 +391,7 @@ export function expectedIncomeMonths({ schedule, typicalSpending = null, months 
         expected: round2(m.expected),
         base: round2(m.base),
         commission: round2(m.commission),
+        other: round2(m.other),
         commissionPreTax: round2(m.commissionPreTax),
         total,
         leftOver: typicalSpending == null ? null : round2(total - typicalSpending),

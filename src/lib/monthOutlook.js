@@ -11,9 +11,9 @@
      • The month in progress — what has happened so far plus what's still to
        come. Income: the paychecks still due on the Commissions tab's pay
        schedule (base salary, and the month-end commission at its take-home
-       rate). Spending: each category's usual charges in the rest of a month
+       rate), and other regular deposits not in yet. Spending: each category's usual charges in the rest of a month
        from today's day on (spendProjection — never a straight line).
-     • Next month — the pay schedule, and a typical month's spending.
+     • Next month — the pay schedule and regular deposits, and a typical month's spending.
      • A month already over — what it was expected to be going in: the pay
        the schedule planned for it (commissionSchedule payByMonth), and a
        typical month's spending at the time.
@@ -21,11 +21,10 @@
    A typical month's spending is each category's average over the three
    complete months before the one in question.
 
-   Income that isn't payroll has no schedule, so it counts once it arrives
-   and isn't projected — which keeps this month's projected income equal to
-   the Income page's "month, expected" plus whatever else Cash Flow counts as
-   income. The one exception is rent received: it comes every month, so until
-   it lands it's expected at its usual amount (its median over the same three
+   Income that isn't payroll counts once it arrives, unless it comes
+   regularly: a deposit that lands every month is expected at its usual amount
+   until it does (lib/expectedDeposits, as on the Cards page), and so is rent
+   received: until it lands it's expected at its usual amount (its median over the same three
    months), and next month includes it.
 
    Spending is all of it, as in the chart: categories switched off on the
@@ -40,6 +39,7 @@ import { computeOvershot, monthsSpanned, monthKeyFor, incomeBuckets, expectedInc
 import { computeIncome, commissionTakeHome, monthKeysEnding } from './income.js';
 import { baseSalary, paySchedule, payByMonth, commissionRows, addMonths } from './commissionSchedule.js';
 import { payouts, expectedPayouts } from './commissions.js';
+import { regularDeposits } from './expectedDeposits.js';
 import { projectMonthSpending } from './spendProjection.js';
 import { isMoneyMove, RENT_RECEIVED } from './cashflowExport.js';
 
@@ -69,7 +69,7 @@ const total = (rows, f) => round2(rows.reduce((s, r) => s + (r[f] || 0), 0));
  *   spending: { actual, projected (null = no earlier months to go by), rows: [{ name, actual, projected, own? }] },
  *   net:      { actual, projected (null when either side is) },
  *   basis:    the complete months "typical" spending was averaged over, oldest first,
- *   stillDue: paychecks still expected this month (current only),
+ *   stillDue: paychecks and regular deposits still expected,
  * }
  * Rows are largest first, by the larger of actual and projected.
  */
@@ -109,11 +109,20 @@ export function monthOutlook({ transactions, incomeCategories, commissions, key,
   const before = keys.filter(k => k < month && k !== nowKey && Object.keys(byKey[k]?.spendingByCategory || {}).length);
   const basis = before.slice(-TYPICAL_MONTHS);
 
-  // Other income counts as it arrives; rent received is also expected at its
-  // usual amount until it does.
+  // Other income counts as it arrives; rent received and other regular
+  // deposits are also expected at their usual amounts until they do.
+  const regular = {};
+  if (planned && status !== 'past') {
+    for (const d of regularDeposits({ transactions, incomeCategories, today, months: 2 })) {
+      if (d.key !== month) continue;
+      regular[d.category] = round2((regular[d.category] || 0) + d.amount);
+      stillDue += d.amount;
+    }
+  }
   const basisBuckets = incomeBuckets({ months: basis.map(k => byKey[k]), paychecks });
   const otherActual = Object.fromEntries(bucket.otherBy.map(o => [o.category, o.amount]));
   const otherNames = new Set(Object.keys(otherActual));
+  for (const name of Object.keys(regular)) otherNames.add(name);
   for (const k of basis) for (const o of basisBuckets[k].otherBy) otherNames.add(o.category);
   const usual = name => round2(median(basis.map(k => basisBuckets[k].otherBy.find(o => o.category === name)?.amount || 0)));
   const incomeRows = [
@@ -122,7 +131,7 @@ export function monthOutlook({ transactions, incomeCategories, commissions, key,
     ...[...otherNames].map(name => {
       const actual = otherActual[name] || 0;
       const expects = name === RENT_RECEIVED ? usual(name) : 0;
-      return { name, actual, projected: status === 'past' ? (name === RENT_RECEIVED ? expects : actual) : Math.max(actual, expects), payroll: false };
+      return { name, actual, projected: status === 'past' ? (name === RENT_RECEIVED ? expects : actual) : round2(Math.max(actual, expects) + (regular[name] || 0)), payroll: false };
     }),
   ].filter(r => r.actual > 0.005 || r.projected > 0.005);
 

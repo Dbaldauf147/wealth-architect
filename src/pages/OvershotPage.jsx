@@ -5,10 +5,8 @@ import { buildCashPosition } from '../lib/cashPosition';
 import { CashBridgeReport } from '../components/CashBridgeReport';
 import { SurplusSplit } from '../components/SurplusSplit';
 import { useCommissions } from '../hooks/useCommissions';
-import { expectedPayouts } from '../lib/commissions';
-import { computeIncome, commissionTakeHome, monthKeysEnding, monthKeyFor as incomeMonthKey } from '../lib/income';
-import { baseSalary, paySchedule } from '../lib/commissionSchedule';
-import { projectedMonth } from '../lib/overIncomeAlert';
+import { computeIncome, monthKeysEnding, monthKeyFor as incomeMonthKey } from '../lib/income';
+import { projectedMonth, expectedIncomeSchedule } from '../lib/overIncomeAlert';
 import { monthOutlook } from '../lib/monthOutlook';
 import styles from './OvershotPage.module.css';
 
@@ -68,7 +66,7 @@ function niceMax(v) {
 
 export function OvershotPage() {
   const { transactions, balanceHistory, incomeCategories, loading, spendMonthPrefs } = useData();
-  const { payouts: commissionPayouts, commissions } = useCommissions();
+  const { commissions } = useCommissions();
   const [surplusMode, setSurplusMode] = useState('flow'); // 'cash' | 'flow'
   // The monthly chart with rent taken out of both sides: a view preference,
   // kept in this browser only.
@@ -115,17 +113,14 @@ export function OvershotPage() {
   }, [transactions, incomeCategories]);
   const buckets = useMemo(() => (result ? incomeBuckets({ months: result.months, paychecks }) : {}), [result, paychecks]);
 
-  // Expected income, month by month, from the Commissions tab's pay
-  // schedule — built exactly as that tab builds it, so the two agree.
+  // Expected income, month by month: the Commissions tab's pay schedule plus
+  // the other deposits that come regularly.
   const expectedIncome = useMemo(() => {
     if (!transactions?.length) return null;
-    const now = new Date();
-    const base = baseSalary(paychecks, now);
-    if (!base) return null;
-    const takeHome = commissionTakeHome(paychecks, commissionPayouts, now);
-    const schedule = paySchedule({ base, paychecks, expected: expectedPayouts(commissions, now), takeHome, today: now });
-    return { base, takeHome, months: expectedIncomeMonths({ schedule, typicalSpending: result?.pace?.typicalSpending ?? null, months: 6 }) };
-  }, [transactions, paychecks, commissions, commissionPayouts, result]);
+    const pay = expectedIncomeSchedule({ transactions, incomeCategories, commissions, today: new Date() });
+    if (!pay) return null;
+    return expectedIncomeMonths({ schedule: pay.schedule, deposits: pay.deposits, typicalSpending: result?.pace?.typicalSpending ?? null, months: 6 });
+  }, [transactions, incomeCategories, commissions, result]);
 
   const outlook = useMemo(() => {
     if (!picked || !transactions?.length) return null;
@@ -179,10 +174,10 @@ export function OvershotPage() {
   const complete = months.filter(m => !m.partial);
   // The month in progress against the income it's expected to bring in: what
   // has come in plus the paychecks still due. Only once there's a pay schedule.
-  const projection = expectedIncome?.months.length
-    ? projectedMonth({ month: months.find(m => m.partial), expected: expectedIncome.months })
+  const projection = expectedIncome?.length
+    ? projectedMonth({ month: months.find(m => m.partial), expected: expectedIncome })
     : null;
-  const chart = { months, buckets, expected: expectedIncome?.months || [], projection };
+  const chart = { months, buckets, expected: expectedIncome || [], projection };
   const shownChart = noRent ? subtractRent(chart) : chart;
   const surplusPoints = complete.map(m => ({ key: m.key, value: m.cumulative, label: long(m.key), rows: [['This month', signed(m.net)]] }));
   if (monthEnd && surplusPoints.length && months.some(m => m.partial && m.key === monthEnd.key)) {
@@ -330,12 +325,11 @@ function MonthlyChart({ months: actualMonths, projection = null, buckets = {}, e
     return d && <path d={d} fill={color} opacity={opacity} />;
   };
   // Income still expected: dashed, bucket by bucket, on top of what has landed.
-  const DUE = BUCKETS.filter(b => b.id !== 'other');
   const dueStack = (x, from, row, testid) => {
     let acc = from;
     return (
       <g data-testid={testid} data-month={row.key}>
-        {DUE.map(b => {
+        {BUCKETS.map(b => {
           const v = row[b.id];
           if (!(v > 0)) return null;
           const top = y(acc + v);
@@ -343,7 +337,7 @@ function MonthlyChart({ months: actualMonths, projection = null, buckets = {}, e
           acc += v;
           return (
             <rect key={b.id} data-bucket={b.id} x={x + 0.75} y={top + 0.75} width={barW - 1.5} height={Math.max(0, h - 1.5)} rx={Math.min(3, barW / 2)}
-              fill={b.color} fillOpacity={0.18} stroke={b.id === 'base' ? b.color : '#5b97de'} strokeWidth={1.5} strokeDasharray="4 3" />
+              fill={b.color} fillOpacity={0.18} stroke={b.id === 'commission' ? '#5b97de' : b.color} strokeWidth={1.5} strokeDasharray="4 3" />
           );
         })}
       </g>
@@ -454,7 +448,7 @@ function MonthlyChart({ months: actualMonths, projection = null, buckets = {}, e
         const due = proj || m.future ? dueFor(m.key) : null;
         const dueParts = due && due.expected > 0 && (
           <div className={styles.tooltipParts} data-testid="overshot-due-parts">
-            {DUE.filter(b => due[b.id] > 0).map(b => (
+            {BUCKETS.filter(b => due[b.id] > 0).map(b => (
               <div key={b.id}><i className={styles.legendProjected} style={{ borderColor: b.color }} />{b.label} <b>{money(due[b.id])}</b></div>
             ))}
           </div>
@@ -493,7 +487,7 @@ function MonthlyChart({ months: actualMonths, projection = null, buckets = {}, e
             {proj && (
               <div><i className={styles.legendProjected} style={{ borderColor: INCOME }} />Expected income <b>{money(proj.projected)}</b></div>
             )}
-            {proj && proj.stillDue > 0 && <div className={styles.muted}>{money(proj.stillDue)} in paychecks still due</div>}
+            {proj && proj.stillDue > 0 && <div className={styles.muted}>{money(proj.stillDue)} still due</div>}
             {proj && dueParts}
             <div><i style={{ background: SPENDING }} />Spending <b>{money(m.spending)}</b></div>
             {m.rentOut > 0 && <div className={styles.muted} data-testid="overshot-rent-out">Rent subtracted from both <b>{money(m.rentOut)}</b></div>}
@@ -510,7 +504,7 @@ function MonthlyChart({ months: actualMonths, projection = null, buckets = {}, e
       {months.some(m => m.partial) && (
         <div className={styles.chartFoot}>
           * month in progress{projection ? ' — judged against its expected income (dashed outline)' : ''}
-          {months.some(m => m.future) && <> · † next month — payroll expected on the pay schedule; other income isn’t projected</>}
+          {months.some(m => m.future) && <> · † next month — payroll on the pay schedule and other regular deposits; one-off income isn’t projected</>}
         </div>
       )}
     </div>
@@ -533,9 +527,9 @@ function MonthDetail({ outlook, rentSubtracted, onClose }) {
   const max = Math.max(income.actual, income.projected || 0, spending.actual, spending.projected || 0, 1);
   const typicalNote = basis.length ? `the average of ${basis.map(short).join(', ')}` : 'no earlier months to average';
   const hint = status === 'current'
-    ? 'Projected income is what has come in plus the paychecks still due on the pay schedule (and rent received, if it hasn’t arrived yet). Projected spending is what’s spent plus each category’s usual charges from today to month-end, or your own expected amount from the Spending tab where you’ve set one.'
+    ? 'Projected income is what has come in plus the paychecks still due on the pay schedule, other regular deposits and rent received that haven’t arrived yet. Projected spending is what’s spent plus each category’s usual charges from today to month-end, or your own expected amount from the Spending tab where you’ve set one.'
     : status === 'next'
-      ? `Nothing has happened yet. Income is the pay schedule plus your usual rent received; spending is a typical month, ${typicalNote}.`
+      ? `Nothing has happened yet. Income is the pay schedule, other regular deposits and your usual rent received; spending is a typical month, ${typicalNote}.`
       : `Expected going in: the pay the schedule planned for the month, your usual rent received, and a typical month’s spending at the time (${typicalNote}).`;
   const sides = [
     { id: 'income', label: 'Income', color: INCOME, data: income, good: 1 },

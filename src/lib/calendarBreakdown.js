@@ -137,6 +137,24 @@ export function paycheckProjectedBreakdown({ payer, date, amount, slot, detail }
   );
 }
 
+/** A payroll deposit priced from the Commissions tab's pay schedule: base, plus what each deal brings after tax. */
+export function paycheckScheduledBreakdown({ payer, date, scheduled, detail }) {
+  const s = scheduled;
+  const deals = (s.rows || []).filter(r => r.amount);
+  const rate = s.commissionPreTax ? s.commissionTakeHome / s.commissionPreTax : 0;
+  const lines = [{ date: null, description: 'Base salary', category: 'Payroll', account: '', amount: round2(s.base) }];
+  for (const r of deals) {
+    lines.push({ date: null, description: `Commission: ${[r.account, r.project].filter(Boolean).join(' · ') || 'deal'} (after tax)`, category: 'Payroll', account: '', amount: round2(r.amount * rate) });
+  }
+  // Rounding each deal can leave a cent; the commission line it belongs to takes it.
+  const off = round2(s.total - linesTotal({ lines }));
+  if (off) {
+    if (deals.length && Math.abs(off) < 1) lines[lines.length - 1].amount = round2(lines[lines.length - 1].amount + off);
+    else lines.push({ date: null, description: 'Commission (after tax)', category: 'Payroll', account: '', amount: off });
+  }
+  return withConfidence({ kind: 'paycheck', title: payer, date, figure: round2(s.total), status: 'Expected', basis: 'items', lines, note: detail || '' }, s.confidence ?? null, 'paychecks on this schedule');
+}
+
 /**
  * A month's net rent. Paid: what went out and came in, plus the usual
  * received figure while that hasn't arrived. Due: the last three months'

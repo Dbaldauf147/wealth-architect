@@ -4,6 +4,10 @@ import { buildCardSchedule, projectLaterPayments } from '../lib/cardSchedule';
 import { detectRent, projectRent, rentDetail } from '../lib/rentCalendar';
 import { ACTUAL, BAND, blendConfidence } from '../lib/forecastConfidence';
 import { detectPaychecks, projectPaychecks, paycheckDetail } from '../lib/upcomingCash';
+import { priceFromSchedule } from '../lib/expectedDeposits';
+import { expectedIncomeSchedule } from '../lib/overIncomeAlert';
+import { useCommissions } from '../hooks/useCommissions';
+import { monthLabel } from '../lib/commissions';
 import { payerKey } from '../lib/income';
 import { postedDate } from '../lib/monthFor';
 import { computeCardLookback } from '../lib/cashflowExport';
@@ -19,7 +23,7 @@ import HsaTracker from '../components/HsaTracker';
 import { CalendarBreakdownModal } from '../components/CalendarBreakdownModal';
 import {
   cardPaidBreakdown, cardNextBreakdown, cardTypicalBreakdown, cardFollowingBreakdown,
-  paycheckPaidBreakdown, paycheckProjectedBreakdown, rentBreakdown,
+  paycheckPaidBreakdown, paycheckProjectedBreakdown, paycheckScheduledBreakdown, rentBreakdown,
 } from '../lib/calendarBreakdown';
 import { useHsa } from '../hooks/useHsa';
 import { foldCards, splitByCard, cardFinder, parseAccountName } from '../lib/cardAccounts';
@@ -247,6 +251,12 @@ function HistoryAuditDetail({ audit }) {
       </table>
     </div>
   );
+}
+
+/* Where a scheduled paycheck's amount comes from. */
+function scheduledDetail(s) {
+  if (!s.commissionPreTax) return `On the Commissions schedule: ${fmt(s.base)} base salary`;
+  return `On the Commissions schedule: ${fmt(s.base)} base + ${fmt(s.commissionTakeHome)} commission (${monthLabel(s.earnedMonth, { month: 'long' })}’s ${fmt(s.commissionPreTax)} before tax)`;
 }
 
 export function CardsPage() {
@@ -764,11 +774,16 @@ export function CardsPage() {
     return { dots, weekMarks };
   }, [schedule]);
 
-  // Regular paychecks — the same detection the Overshot page's cash plan uses,
-  // so both pages expect the same deposit on the same day.
+  // Regular paychecks, found in the ledger; the ones still to come are priced
+  // from the Commissions tab's pay schedule, as on Overshot.
   const paychecks = useMemo(
     () => (transactions?.length ? detectPaychecks({ transactions, incomeCategories, today: new Date() }) : []),
     [transactions, incomeCategories],
+  );
+  const { commissions } = useCommissions();
+  const pay = useMemo(
+    () => (transactions?.length ? expectedIncomeSchedule({ transactions, incomeCategories, commissions, today: new Date(), months: 24 }) : null),
+    [transactions, incomeCategories, commissions],
   );
 
   // Two-month calendar window. `calendarOffset` shifts the window in months so
@@ -900,20 +915,26 @@ export function CardsPage() {
       // Projected from the start of this month, so a payday that's gone by
       // without its deposit showing up still shows — as overdue, not as nothing.
       // A month whose deposit already landed (on any day) isn't projected.
-      for (const p of projectPaychecks(paychecks, new Date(now.getFullYear(), now.getMonth(), 1), windowEnd)) {
+      const due = priceFromSchedule({
+        projected: projectPaychecks(paychecks, new Date(now.getFullYear(), now.getMonth(), 1), windowEnd),
+        paychecks, pay, commissions, today: now,
+      });
+      for (const p of due) {
         const cell = cellIndex.get(cellKey(p.date));
         // Already landed today? Then the solid chip is enough.
         if (!cell || cell.paychecks.some(x => x.actual && x.payer === p.payer)) continue;
         const overdue = p.date.getTime() < todayMid.getTime();
-        const detail = (overdue ? 'Not in your transactions yet.\n' : '') + paycheckDetail(p.slot);
+        const detail = (overdue ? 'Not in your transactions yet.\n' : '') + (p.scheduled ? scheduledDetail(p.scheduled) : paycheckDetail(p.slot));
         cell.paychecks.push({
           payer: p.payer, amount: p.amount, actual: false, detail,
-          breakdown: () => paycheckProjectedBreakdown({ payer: p.payer, date: p.date, amount: p.amount, slot: p.slot, detail: detail.replace('\n', ' ') }),
+          breakdown: () => (p.scheduled
+            ? paycheckScheduledBreakdown({ payer: p.payer, date: p.date, scheduled: p.scheduled, detail: detail.replace('\n', ' ') })
+            : paycheckProjectedBreakdown({ payer: p.payer, date: p.date, amount: p.amount, slot: p.slot, detail: detail.replace('\n', ' ') })),
         });
       }
     }
     return months;
-  }, [schedule, paychecks, transactions, rent, paymentHistory, displayName]);
+  }, [schedule, paychecks, pay, commissions, transactions, rent, paymentHistory, displayName]);
   const calendarMonths = useMemo(() => buildCalendar(calendarOffset, showRent), [buildCalendar, calendarOffset, showRent]);
   // This month and next, rent always in: money in against card bills and rent.
   const summaryMonths = useMemo(() => buildCalendar(0, true), [buildCalendar]);
