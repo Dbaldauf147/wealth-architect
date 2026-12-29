@@ -135,6 +135,15 @@ export function OvershotPage() {
     return monthOutlook({ transactions, incomeCategories, commissions, key: picked, today: new Date(), spendPrefs });
   }, [picked, transactions, incomeCategories, commissions, spendMonthPrefs]);
 
+  // Where the month in progress is headed, for the running surplus. That line
+  // counts all spending, so categories switched off on the Spending tab stay
+  // in here; your own expected amounts still stand in for the projection.
+  const monthEnd = useMemo(() => {
+    if (!transactions?.length) return null;
+    const o = monthOutlook({ transactions, incomeCategories, commissions, today: new Date(), spendPrefs: { hidden: [], expected: spendMonthPrefs?.expected || {} } });
+    return o?.net.projected == null ? null : o;
+  }, [transactions, incomeCategories, commissions, spendMonthPrefs]);
+
   // Each month's surplus split into invested and kept, beside what the cash
   // position actually did (needs the month-end before the window too).
   const split = useMemo(() => {
@@ -180,6 +189,20 @@ export function OvershotPage() {
     : null;
   const chart = { months, buckets, expected: expectedIncome?.months || [], projection };
   const shownChart = noRent ? subtractRent(chart) : chart;
+  const surplusPoints = complete.map(m => ({ key: m.key, value: m.cumulative, label: long(m.key), rows: [['This month', signed(m.net)]] }));
+  if (monthEnd && surplusPoints.length && months.some(m => m.partial && m.key === monthEnd.key)) {
+    surplusPoints.push({
+      key: monthEnd.key,
+      value: surplusPoints[surplusPoints.length - 1].value + monthEnd.net.projected,
+      label: `${long(monthEnd.key)} (projected)`,
+      projected: true,
+      rows: [
+        ['Projected income', money(monthEnd.income.projected)],
+        ['Projected spending', money(monthEnd.spending.projected)],
+        ['This month', signed(monthEnd.net.projected)],
+      ],
+    });
+  }
   const hasRent = months.some(m => m.rent > 0);
 
   return (
@@ -224,6 +247,7 @@ export function OvershotPage() {
               {surplusMode === 'cash'
                 ? 'Cash on hand minus what’s owed on your cards, at the end of each month. Below the line you’re underwater: the cards owe more than your accounts hold.'
                 : 'Income minus spending, added up month by month from the start of the chart. Below the line, you’ve spent more than you’ve earned over the period.'}
+              {surplusMode === 'flow' && surplusPoints.some(p => p.projected) && ' The dashed end is this month as projected: what has happened so far, plus the paychecks and usual spending still to come.'}
             </div>
           </div>
           <div className={styles.segment} role="group" aria-label="Surplus measure">
@@ -254,7 +278,7 @@ export function OvershotPage() {
           )
         ) : (
           <SurplusChart
-            points={complete.map(m => ({ key: m.key, value: m.cumulative, label: long(m.key), rows: [['This month', signed(m.net)]] }))}
+            points={surplusPoints}
             startFrom={0}
             ariaLabel="Running surplus"
             belowText="▼ spending ahead of income"
@@ -617,7 +641,8 @@ function MonthDetail({ outlook, rentSubtracted, onClose }) {
 /* A running position over time, with zero as the line that matters: the
    cash position (cash − cards) or the running income − spending total.
    `startFrom` is the value before the first point, for spotting a crossing
-   right at the start; leave it out when the first point has no "before". */
+   right at the start; leave it out when the first point has no "before".
+   A last point marked `projected` is drawn dashed. */
 function SurplusChart({ points, startFrom = null, ariaLabel, belowText, crossText, crossTip, valueName }) {
   const [ref, width] = useMeasuredWidth(320);
   const [hover, setHover] = useState(null);
@@ -637,7 +662,9 @@ function SurplusChart({ points, startFrom = null, ariaLabel, belowText, crossTex
   const x = i => pad.left + (i / (points.length - 1)) * innerW;
   const y = v => pad.top + ((top - v) / (top - bottom)) * innerH;
   const pts = points.map((p, i) => [x(i), y(p.value)]);
-  const line = pts.map((p, i) => `${i ? 'L' : 'M'}${p[0]},${p[1]}`).join(' ');
+  const path = ps => ps.map((p, i) => `${i ? 'L' : 'M'}${p[0]},${p[1]}`).join(' ');
+  const line = path(pts);
+  const projected = points[points.length - 1].projected === true;
   const zero = y(0);
   const area = `${line} L${pts[pts.length - 1][0]},${zero} L${pts[0][0]},${zero} Z`;
   const ticks = [];
@@ -679,13 +706,22 @@ function SurplusChart({ points, startFrom = null, ariaLabel, belowText, crossTex
           // Under the line where it dips lowest, so the label sits on the dip it names.
           const lx = x(vals.indexOf(lo));
           const anchor = lx > width - 170 ? 'end' : lx < pad.left + 90 ? 'start' : 'middle';
+          // A dip that reaches the floor leaves no room under it: the label goes
+          // inside the shaded area instead, just below the zero line.
+          const under = Math.max(zero + 14, y(lo) + 16);
           return (
-            <text x={lx} y={Math.min(H - pad.bottom - 4, Math.max(zero + 14, y(lo) + 16))} textAnchor={anchor} className={styles.belowLabel}>
+            <text x={lx} y={under <= H - pad.bottom - 4 ? under : zero + 16} textAnchor={anchor} className={styles.belowLabel}>
               {belowText}
             </text>
           );
         })()}
-        <path d={line} fill="none" stroke="var(--color-text-primary)" strokeWidth={2} strokeLinejoin="round" />
+        <path d={path(projected ? pts.slice(0, -1) : pts)} fill="none" stroke="var(--color-text-primary)" strokeWidth={2} strokeLinejoin="round" />
+        {projected && (
+          <g data-testid="overshot-surplus-projected">
+            <path d={path(pts.slice(-2))} fill="none" stroke="var(--color-text-primary)" strokeWidth={2} strokeDasharray="5 4" />
+            <circle cx={pts[pts.length - 1][0]} cy={pts[pts.length - 1][1]} r={4} fill="var(--color-surface)" stroke="var(--color-text-primary)" strokeWidth={2} />
+          </g>
+        )}
         {points.map((p, i) => cross.has(p.key) && (
           <g key={p.key}>
             <circle cx={x(i)} cy={y(p.value)} r={5} fill={cross.get(p.key) === 'under' ? CRITICAL : INCOME} stroke="var(--color-surface)" strokeWidth={2} />
@@ -707,7 +743,7 @@ function SurplusChart({ points, startFrom = null, ariaLabel, belowText, crossTex
             textAnchor={i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle'}
             className={styles.axisText}
           >
-            {short(p.key)}
+            {short(p.key)}{p.projected ? '*' : ''}
           </text>
         ))}
         {hover != null && (
@@ -741,6 +777,7 @@ function SurplusChart({ points, startFrom = null, ariaLabel, belowText, crossTex
           </div>
         );
       })()}
+      {projected && <div className={styles.chartFoot}>* month in progress, projected to month-end</div>}
     </div>
   );
 }
