@@ -537,3 +537,92 @@ export function promoUsageHistory(promos) {
   }
   return out.sort((a, b) => String(b.date).localeCompare(String(a.date)) || a.promoName.localeCompare(b.promoName));
 }
+
+/* ── A year of benefits ──
+   For Prep Day's Finance goals. The rest of this file asks about the cycle a
+   benefit is in now; this asks how much of a whole year's worth was used, so a
+   monthly credit is twelve chances and an annual one is a single one. */
+
+const CYCLE_MONTHS = { monthly: 1, quarterly: 3, semiannual: 6, annual: 12 };
+
+/** The cycles that start in `year`, as inclusive ISO days. A one-time benefit
+ *  has the whole year. */
+function cyclesInYear(period, year) {
+  const out = [];
+  if (period === 'weekly') {
+    const d = new Date(year, 0, 1);
+    d.setDate(d.getDate() + ((8 - d.getDay()) % 7)); // the first Monday
+    for (; d.getFullYear() === year; d.setDate(d.getDate() + 7)) {
+      out.push({ from: isoDay(d), to: isoDay(new Date(year, d.getMonth(), d.getDate() + 6)) });
+    }
+    return out;
+  }
+  const step = CYCLE_MONTHS[period] || 12;
+  for (let m = 0; m < 12; m += step) out.push({ from: isoDay(new Date(year, m, 1)), to: isoDay(new Date(year, m + step, 0)) });
+  return out;
+}
+
+/** The day a benefit was added, for ones added on the page (`promo-<ms>`). */
+function promoAddedOn(promo) {
+  const m = /^promo-(\d{12,})$/.exec(String(promo.id));
+  return m ? isoDay(new Date(Number(m[1]))) : null;
+}
+
+/**
+ * Each benefit's use over `year`, as of `today` ('YYYY-MM-DD'):
+ *   used / total  cycles used (a part-spent credit counts in part) of those the
+ *                 year holds; `full` counts the ones used up
+ *   done          nothing left to do right now: this cycle is used, or covered
+ *   covered       paid for through `renewsOn`, after the year ends
+ *   by            last day of the current cycle, null outside the year
+ * Cycles before a benefit was added aren't counted, nor are benefits that had
+ * nothing to use that year.
+ */
+export function cardBenefitsYear({ promos, transactions = [], promoTags = null, year, today }) {
+  const yearStart = `${year}-01-01`;
+  const yearEnd = `${year}-12-31`;
+  return (Array.isArray(promos) ? promos : []).flatMap(p => {
+    const period = isRecurringPeriod(p.period) ? p.period : 'one-time';
+    const value = Number(p.value) || 0;
+    const marks = promoUsageHistory([p]).map(e => String(e.date).slice(0, 10)).filter(d => d <= today);
+    const charges = matchingTransactions(p, transactions, promoTags)
+      .map(t => ({ date: isoDay(t._date), amount: Math.abs(Number(t.amount) || 0) })).filter(c => c.date <= today);
+    const tracked = promoIsTracked(p, promoTags);
+    const uses = [...marks, ...charges.map(c => c.date)].sort();
+    const renewsOn = p.renewsOn ? String(p.renewsOn).slice(0, 10) : null;
+    const base = {
+      id: p.id, card: p.card || '', name: p.name || 'Untitled promo', period, value,
+      lastUsed: uses.filter(d => d <= yearEnd).pop() || null, renewsOn: renewsOn > today ? renewsOn : null,
+    };
+
+    const before = marks.filter(d => d < yearStart).sort().pop();
+    const usedInYear = uses.some(d => d >= yearStart && d <= yearEnd);
+    if (before && !usedInYear) {
+      if (renewsOn > yearEnd) return [{ ...base, used: 1, full: 1, total: 1, done: true, covered: true, by: null }];
+      if (period === 'one-time' && !(renewsOn >= yearStart)) return [];
+    }
+
+    // With no sign of when it was added, only what's still ahead counts.
+    const since = [promoAddedOn(p), uses[0]].filter(Boolean).sort()[0] || today;
+    const cycles = cyclesInYear(period, year).filter(c => c.to >= since).map(c => {
+      const inside = d => d >= c.from && d <= c.to;
+      const current = inside(today);
+      const spent = tracked
+        ? charges.filter(x => inside(x.date)).reduce((s, x) => s + x.amount, 0)
+        : current ? Number(p.used) || 0 : 0;
+      const share = marks.some(inside) ? 1 : value > 0 ? Math.min(1, spent / value) : spent > 0 ? 1 : 0;
+      return { ...c, share, current };
+    });
+    if (!cycles.length) return [];
+    const now = cycles.find(c => c.current);
+    return [{
+      ...base,
+      used: Math.round(cycles.reduce((s, c) => s + c.share, 0) * 100) / 100,
+      full: cycles.filter(c => c.share >= 1).length,
+      total: cycles.length,
+      done: now ? now.share >= 1 : cycles.every(c => c.share >= 1),
+      covered: false,
+      by: now ? now.to : null,
+    }];
+  });
+}
