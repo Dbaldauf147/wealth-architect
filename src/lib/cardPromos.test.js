@@ -19,6 +19,7 @@ import {
   promoUsageHistory,
   promoStatus,
   setPromoStatus,
+  cardBenefitsYear,
 } from './cardPromos.js';
 
 // A fixed "now" so cycle boundaries are assertable: Tue 2026-08-25.
@@ -522,5 +523,47 @@ describe('promo status', () => {
     expect(promoStatus(reopened, asOf)).toBe('unused');
     expect(reopened.completedAt).toBe('');
     expect(reopened.usageLog).toHaveLength(0);
+  });
+});
+
+describe('cardBenefitsYear', () => {
+  const year = (promos, today, extra = {}) => cardBenefitsYear({ promos: [].concat(promos), year: Number(today.slice(0, 4)), today, ...extra });
+  const dining = { id: 'd', card: 'CSR', name: 'Dining', value: 0, period: 'annual', completedAt: '2026-12-18', completedLogId: 'u1', usageLog: [{ id: 'u1', date: '2026-12-18' }] };
+
+  it('counts an annual benefit once, and starts over the next year', () => {
+    expect(year(dining, '2026-12-31')[0]).toMatchObject({ used: 1, full: 1, total: 1, done: true, by: '2026-12-31' });
+    expect(year(dining, '2027-01-01')[0]).toMatchObject({ used: 0, total: 1, done: false, lastUsed: '2026-12-18', by: '2027-12-31' });
+  });
+
+  it('counts a monthly benefit month by month, from its first use', () => {
+    const lyft = { id: 'l', value: 10, period: 'monthly', completedAt: '2026-12-04', usageLog: [{ id: 'a', date: '2026-10-02' }, { id: 'b', date: '2026-12-04' }], completedLogId: 'b' };
+    expect(year(lyft, '2026-12-31')[0]).toMatchObject({ full: 2, total: 3, done: true });
+    expect(year(lyft, '2027-02-10')[0]).toMatchObject({ full: 0, total: 12, done: false, by: '2027-02-28' });
+  });
+
+  it('counts a benefit renewed past the year as covered, but not one renewing inside it', () => {
+    const pass = { ...dining, renewsOn: '2029-12-31' };
+    expect(year(pass, '2027-03-01')[0]).toMatchObject({ covered: true, done: true, full: 1, renewsOn: '2029-12-31' });
+    expect(year(pass, '2029-03-01')[0]).toMatchObject({ covered: false, done: false });
+    expect(year({ ...dining, renewsOn: '2027-02-15' }, '2027-01-05')[0]).toMatchObject({ covered: false, done: false, renewsOn: '2027-02-15' });
+  });
+
+  it('counts matching charges in part, in the year they were made', () => {
+    const transactions = [{ date: '3/1/2027', amount: -120, subcategory: 'Travel Credit' }, { date: '11/1/2026', amount: -300, subcategory: 'Travel Credit' }];
+    expect(year(travelPromo, '2027-04-01', { transactions })[0]).toMatchObject({ used: 0.4, full: 0, total: 1, done: false });
+    expect(year(travelPromo, '2026-12-01', { transactions })[0]).toMatchObject({ used: 1, full: 1 });
+  });
+
+  it('leaves out what a benefit was not around for', () => {
+    const added = { id: `promo-${new Date(2027, 7, 10).getTime()}`, value: 5, period: 'monthly' };
+    expect(year(added, '2027-08-20')[0]).toMatchObject({ total: 5, used: 0 });
+    expect(cardBenefitsYear({ promos: [added], year: 2026, today: '2027-08-20' })).toEqual([]);
+    expect(year({ ...dining, period: 'one-time' }, '2027-01-02')).toEqual([]);
+    expect(year(manualPromo, '2027-01-02')[0]).toMatchObject({ used: 0.21, total: 1 });
+    expect(cardBenefitsYear({ promos: null, year: 2027, today: '2027-01-02' })).toEqual([]);
+  });
+
+  it('gives a year its Mondays', () => {
+    expect(year({ id: 'w', value: 1, period: 'weekly', usageLog: [{ id: 'x', date: '2026-01-01' }] }, '2027-01-06')[0]).toMatchObject({ total: 52, by: '2027-01-10' });
   });
 });
