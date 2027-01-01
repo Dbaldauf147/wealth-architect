@@ -260,6 +260,9 @@ function scheduledDetail(s) {
   return `On the Commissions schedule: ${fmt(s.base)} base + ${fmt(s.commissionTakeHome)} commission (${monthLabel(s.earnedMonth, { month: 'long' })}’s ${fmt(s.commissionPreTax)} before tax)`;
 }
 
+// How far ahead the income-vs-bills table can be moved.
+const SUMMARY_MONTHS_AHEAD = 12;
+
 export function CardsPage() {
   const { transactions, balances, accountNicknames, accountNumbers, accountGroups, loading, hiddenCards, paymentReminders, statementCloseDays, privacyMode, incomeCategories, calendarColors } = useData();
   const { setAccountNickname, toggleHideCard, setCalendarColor } = useDataActions();
@@ -799,7 +802,7 @@ export function CardsPage() {
 
   // The calendar's months, built from `offset` months ahead of this one. The
   // summary above the tables reads the same build, so the two always agree.
-  const buildCalendar = useCallback((offset, includeRent) => {
+  const buildCalendar = useCallback((offset, includeRent, count = 2) => {
     const now = new Date();
     const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const sameDay = (a, b) =>
@@ -810,7 +813,7 @@ export function CardsPage() {
 
     const months = [];
     const cellIndex = new Map(); // cellKey -> in-month cell, for fast slotting
-    for (let m = 0; m < 2; m++) {
+    for (let m = 0; m < count; m++) {
       const monthDate = new Date(now.getFullYear(), now.getMonth() + offset + m, 1);
       const year = monthDate.getFullYear();
       const monthIdx = monthDate.getMonth();
@@ -947,9 +950,30 @@ export function CardsPage() {
     return paydayWarnings({ paychecks: pay.paychecks, base: pay.base, since: shown < recent ? shown : recent, today: now });
   }, [pay, calendarMonths]);
   const alertByTxn = useMemo(() => new Map(paydayAlerts.filter(w => w.t).map(w => [w.t, w])), [paydayAlerts]);
-  // This month and next, rent always in: money in against card bills and rent.
-  const summaryMonths = useMemo(() => buildCalendar(0, true), [buildCalendar]);
-  const [summarySpan, setSummarySpan] = useState(2);
+  // Last month, this one and next (rent always in): money in against card
+  // bills and rent. The shorter spans start at this month; the arrows shift
+  // whichever is showing, from the first month with data to a year ahead.
+  const [summarySpan, setSummarySpan] = useState(3);
+  const [summaryOffset, setSummaryOffset] = useState(0);
+  const summaryMin = useMemo(() => {
+    const now = new Date();
+    let min = -1;
+    for (const t of transactions || []) {
+      const d = t.date && postedDate(t);
+      if (d && !isNaN(d)) min = Math.min(min, (d.getFullYear() - now.getFullYear()) * 12 + d.getMonth() - now.getMonth());
+    }
+    return min;
+  }, [transactions]);
+  const summaryHome = summarySpan === 3 ? -1 : 0;
+  const summaryStart = Math.max(summaryMin, Math.min(SUMMARY_MONTHS_AHEAD - summarySpan + 1, summaryHome + summaryOffset));
+  const summaryMonths = useMemo(() => buildCalendar(summaryStart, true, summarySpan), [buildCalendar, summaryStart, summarySpan]);
+  const summaryNav = {
+    atHome: summaryStart === summaryHome,
+    canBack: summaryStart > summaryMin,
+    canForward: summaryStart + summarySpan - 1 < SUMMARY_MONTHS_AHEAD,
+    step: n => setSummaryOffset(summaryStart + n - summaryHome),
+    home: () => setSummaryOffset(0),
+  };
   // The two detail tables start closed.
   const [showScheduleTable, setShowScheduleTable] = useState(false);
   const [showHistoryTable, setShowHistoryTable] = useState(false);
@@ -1621,7 +1645,7 @@ export function CardsPage() {
         <CalendarBreakdownModal breakdown={openBreakdown} privacy={privacyMode} onClose={() => setOpenBreakdown(null)} />
       )}
 
-      <CashSummary months={summaryMonths.slice(0, summarySpan)} span={summarySpan} setSpan={setSummarySpan} displayName={displayName} hasRent={!!rent} />
+      <CashSummary months={summaryMonths} nav={summaryNav} span={summarySpan} setSpan={setSummarySpan} displayName={displayName} hasRent={!!rent} />
 
       {/* Per-card schedule table */}
       <div className={styles.matrixCard}>
@@ -2106,10 +2130,10 @@ function SectionToggle({ title, open, onToggle, testid }) {
   );
 }
 
-/* This month (and next): every paycheck against every card bill and the net
+/* A month or a few (last, this and next to start): every paycheck against every card bill and the net
    rent, read off the same calendar build as the chips above, so the two can't
    disagree. Each figure is what has happened plus what's still expected. */
-function CashSummary({ months, span, setSpan, displayName, hasRent }) {
+function CashSummary({ months, nav, span, setSpan, displayName, hasRent }) {
   const sums = months.map(m => {
     const add = (acc, x) => { acc[x.actual ? 'done' : 'due'] += x.amount; return acc; };
     const cells = m.cells.filter(c => c.inMonth);
@@ -2140,7 +2164,8 @@ function CashSummary({ months, span, setSpan, displayName, hasRent }) {
     <td className={styles.summaryNum}>
       {fmt(v)}
       {due > 0.5 && <div className={styles.summaryDue}>{fmt(due)} to come</div>}
-      {items?.length > 0 && <ConfidenceTag items={items} />}
+      {/* All paid (a past month): nothing projected to rate. */}
+      {items?.some(i => !i.actual) && <ConfidenceTag items={items} />}
     </td>
   );
   const left = total(x => x.left);
@@ -2151,12 +2176,23 @@ function CashSummary({ months, span, setSpan, displayName, hasRent }) {
         <div>
           <div className={styles.matrixTitle} style={{ padding: 0 }}>Income vs. card bills &amp; rent</div>
         </div>
+        <div className={styles.summaryControls}>
+        <div className={styles.summaryNav} role="group" aria-label="Change months">
+          <button type="button" className={styles.calendarNavBtn} onClick={() => nav.step(-1)} disabled={!nav.canBack} title="Earlier month" aria-label="Earlier month" data-testid="summary-prev">
+            <span className="material-symbols-outlined" style={{ fontSize: 20 }}>chevron_left</span>
+          </button>
+          <button type="button" className={styles.calendarNavToday} onClick={nav.home} disabled={nav.atHome} data-testid="summary-today">Today</button>
+          <button type="button" className={styles.calendarNavBtn} onClick={() => nav.step(1)} disabled={!nav.canForward} title="Later month" aria-label="Later month" data-testid="summary-next">
+            <span className="material-symbols-outlined" style={{ fontSize: 20 }}>chevron_right</span>
+          </button>
+        </div>
         <div className={styles.summarySpan} role="group" aria-label="Months shown">
-          {[1, 2].map(n => (
+          {[1, 2, 3].map(n => (
             <button key={n} type="button" aria-pressed={span === n} className={span === n ? styles.summarySpanOn : ''} onClick={() => setSpan(n)} data-testid={`summary-span-${n}`}>
               {n} month{n === 1 ? '' : 's'}
             </button>
           ))}
+        </div>
         </div>
       </div>
       <table className={styles.matrixTable}>
